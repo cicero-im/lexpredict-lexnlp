@@ -28,6 +28,7 @@ from typing import Any
 
 import numpy
 from sklearn.linear_model import LogisticRegressionCV
+from sklearn.tree import _tree
 from skops.io import dump as _skops_dump
 from skops.io import get_untrusted_types
 from skops.io import load as _skops_load
@@ -344,15 +345,9 @@ def _patched_sklearn_tree_loader():
     Trees in the current format pass through the shims unchanged.
     """
 
-    try:
-        from sklearn.tree import _tree
-    except ImportError:
-        yield
-        return
-
     with _sklearn_patch_lock:
         if _active_tree_shims["loads"] == 0:
-            _active_tree_shims["originals"] = _install_tree_shims(_tree)
+            _active_tree_shims["originals"] = _install_tree_shims()
         _active_tree_shims["loads"] += 1
     try:
         yield
@@ -364,7 +359,7 @@ def _patched_sklearn_tree_loader():
                 _active_tree_shims["originals"] = None
 
 
-def _install_tree_shims(_tree: Any) -> tuple[Any, Any]:
+def _install_tree_shims() -> tuple[Any, Any]:
     """Replace sklearn's node check and ``Tree``; return the originals."""
     original_check, original_tree = _tree._check_node_ndarray, _tree.Tree
 

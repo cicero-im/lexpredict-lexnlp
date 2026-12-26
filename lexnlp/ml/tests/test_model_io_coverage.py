@@ -2,13 +2,12 @@
 
 Covers load_bundled_model's skops-sibling preference, the
 _patch_legacy_sklearn_estimator container/attribute shims, the
-_patched_sklearn_tree_loader ImportError path, and the old-dtype compat
+_patched_sklearn_tree_loader patch lifetime, and the old-dtype compat
 rewrite inside the tree-node validator patch.
 """
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 import numpy
@@ -173,10 +172,9 @@ class TestPatchLegacyEstimator:
 
 
 class TestPatchedSklearnTreeLoader:
-    def test_import_error_path_yields_without_patch(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setitem(sys.modules, "numpy", None)
-        with _patched_sklearn_tree_loader():
-            pass
+    def test_array_without_named_fields_is_left_to_sklearn(self) -> None:
+        plain = numpy.zeros(2)
+        assert _upgrade_tree_nodes(plain, _tree.NODE_DTYPE) is plain
 
     def test_patch_restores_original(self) -> None:
         original = _tree._check_node_ndarray
