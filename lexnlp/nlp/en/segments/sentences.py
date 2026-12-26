@@ -83,7 +83,7 @@ def pre_process_document(text: str) -> str:
     return PRE_PROCESS_TEXT_REMOVE.sub("", text)
 
 
-def _trim_span(span_text: str, span: tuple[int, int]) -> None | tuple[int, int]:
+def _trim_span(span_text: str, span: tuple[int, int]) -> tuple[int, int] | None:
     m = STRIP_GROUP.search(span_text)
     if m:
         new_span = m.span(1)

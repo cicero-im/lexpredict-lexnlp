@@ -40,7 +40,7 @@ RE_US_PHONE = re.compile(US_PHONE_PATTERN, re.IGNORECASE | re.UNICODE | re.DOTAL
 def get_ssns(
     text: str,
     return_sources: bool = False,
-) -> Generator[str | None | tuple[str | None, str]]:
+) -> Generator[str | tuple[str | None, str] | None]:
     """
     Find possible SSN references in the text.
     """
@@ -56,7 +56,7 @@ def get_ssns(
 def get_ssn_list(
     text: str,
     return_sources: bool = False,
-) -> list[str | None | tuple[str | None, str]]:
+) -> list[str | tuple[str | None, str] | None]:
     """ """
     return list(get_ssns(text, return_sources))
 
@@ -82,7 +82,7 @@ def get_ssn_annotation_list(text: str) -> list[SsnAnnotation]:
 def get_us_phones(
     text: str,
     return_sources: bool = False,
-) -> Generator[str | None | tuple[str | None, str]]:
+) -> Generator[str | tuple[str | None, str] | None]:
     """
     Find possible telephone numbers in the text.
     """
@@ -96,7 +96,7 @@ def get_us_phones(
 def get_us_phone_list(
     text: str,
     return_sources: bool = False,
-) -> list[str | None | tuple[str | None, str]]:
+) -> list[str | tuple[str | None, str] | None]:
     """ """
     return list(get_us_phones(text, return_sources))
 

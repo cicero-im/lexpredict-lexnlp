@@ -30,7 +30,7 @@ class GeoEntityLocator:
         self,
         language: str,
         geo_config_list: list[DictionaryEntry],
-        prepared_alias_ban_list: None | dict[str, tuple[list[str], list[str]]],
+        prepared_alias_ban_list: dict[str, tuple[list[str], list[str]]] | None,
         conflict_resolving_field: str = "none",
         priority_direction: str = "asc",
         text_languages: list[str] | None = None,

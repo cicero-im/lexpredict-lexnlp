@@ -115,8 +115,8 @@ NLTK data needed for the default backend (one-time download):
 
 ```python
 import nltk
-for pkg in ("punkt_tab", "averaged_perceptron_tagger_eng",
-            "maxent_ne_chunker_tab", "words"):
+
+for pkg in ("punkt_tab", "averaged_perceptron_tagger_eng", "maxent_ne_chunker_tab", "words"):
     nltk.download(pkg)
 ```
 
@@ -575,6 +575,7 @@ the repo. Coverage: 34 dedicated tests under
 from skops import card
 from lexnlp.ml.model_io import dump_model
 
+
 def dump_model_with_card(estimator, path, *, metrics, dataset_info, metadata):
     dump_model(estimator, path)
     c = card.Card(estimator)
@@ -601,6 +602,7 @@ signature so consumers can drop it in.
 ```python
 def get_path_from_hub(tag: str, *, revision: str | None = None) -> Path:
     from huggingface_hub import hf_hub_download
+
     return Path(hf_hub_download(repo_id=HUB_REPO, filename=tag, revision=revision))
 ```
 
@@ -620,8 +622,11 @@ vectorised calls that the NumPy ≥ 2.3 floor unlocks:
 
   ```python
   from lexnlp.utils.text_vectors import (
-      vectorized_lower, vectorized_strip, vectorized_startswith,
-      vectorized_substring_count, vectorized_slice,
+      vectorized_lower,
+      vectorized_strip,
+      vectorized_startswith,
+      vectorized_substring_count,
+      vectorized_slice,
   )
   ```
 

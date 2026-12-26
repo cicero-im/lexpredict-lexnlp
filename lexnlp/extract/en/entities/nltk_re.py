@@ -24,7 +24,7 @@ import regex as re
 from lexnlp.config.en.company_types import COMPANY_DESCRIPTIONS, COMPANY_TYPES, CompanyDescriptor
 
 
-def get_company_type_pipe(company_type_list: None | list[str] | dict[str, CompanyDescriptor] = None) -> str:
+def get_company_type_pipe(company_type_list: list[str] | dict[str, CompanyDescriptor] | None = None) -> str:
     """
     Builds a regex alternation string of company type tokens.
 
