@@ -60,17 +60,14 @@ def get_ratio_annotations(
 ) -> Generator[RatioAnnotation]:
     for match in RATIO_PTN_RE.finditer(text.lower()):
         source_text, ratio_1_text, ratio_2_text = match.groups()
-        amount_1: list[Decimal] = list(get_amounts(ratio_1_text, float_digits=float_digits))
-        amount_2: list[Decimal] = list(get_amounts(ratio_2_text, float_digits=float_digits))
-        if len(amount_1) != 1 or len(amount_2) != 1:
+        left_amounts: list[Decimal] = list(get_amounts(ratio_1_text, float_digits=float_digits))
+        right_amounts: list[Decimal] = list(get_amounts(ratio_2_text, float_digits=float_digits))
+        if len(left_amounts) != 1 or len(right_amounts) != 1:
             continue
-        amount_1: Decimal = amount_1[0]
-        amount_2: Decimal = amount_2[0]
-        if amount_1 == 0 or amount_2 == 0:
+        left, right = left_amounts[0], right_amounts[0]
+        if left == 0 or right == 0:
             continue
-        total = amount_1 / amount_2
-        ant = RatioAnnotation(coords=match.span(), text=source_text.strip(), left=amount_1, right=amount_2, ratio=total)
-        yield ant
+        yield RatioAnnotation(coords=match.span(), text=source_text.strip(), left=left, right=right, ratio=left / right)
 
 
 def get_ratio_annotation_list(
