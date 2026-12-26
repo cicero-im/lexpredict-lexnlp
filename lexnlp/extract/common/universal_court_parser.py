@@ -302,4 +302,4 @@ class UniversalCourtsParser:
 
     @staticmethod
     def get_unique_col_values(col_values):
-        return [c for c in col_values.unique() if c]
+        return [c for c in col_values.dropna().unique() if c]

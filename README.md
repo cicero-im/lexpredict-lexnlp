@@ -96,7 +96,7 @@ from lexnlp.nlp.en.segments import (
 
 # Parse a document into a hierarchy with exact source spans:
 hierarchy = segment_document(text, profile=StructureProfile.CONSERVATIVE)
-assert hierarchy.reconstruct() == text          # lossless, byte for byte
+assert hierarchy.reconstruct() == text  # lossless, byte for byte
 
 for segment in hierarchy.segments():
     print(segment.level, segment.kind.value, segment.label, segment.start, segment.end)
@@ -179,7 +179,9 @@ misses (parties, agreement types, OCR-mangled proper nouns):
 
 ```python
 from lexnlp.extract.ner import (
-    HybridNERMatch, augment_rule_matches, extract_entities,
+    HybridNERMatch,
+    augment_rule_matches,
+    extract_entities,
 )
 
 # Default backend is NLTK (already a hard dep) — a deliberate

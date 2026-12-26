@@ -421,7 +421,7 @@ def _find_entity_positions(
     use_stemmer: bool = False,
     abbrev_uppercase_check_range: int = 20,
     min_alias_len: int | None = None,
-    alias_ban_list: None | dict[str, AliasBanList] = None,
+    alias_ban_list: dict[str, AliasBanList] | None = None,
     simplified_normalization: bool = False,
 ):
     """

@@ -9,6 +9,7 @@ __email__ = "support@contraxsuite.com"
 import codecs
 import os
 import shutil
+import tempfile
 from zipfile import ZipFile
 
 import pandas
@@ -18,6 +19,7 @@ from lexnlp.extract.ml.detector.detecting_settings import DetectingSettings
 from lexnlp.extract.ml.detector.phrase_constructor import PhraseConstructorMethod, PhraseConstructorSettings
 from lexnlp.extract.ml.en.definitions.definition_phrase_detector import DefinitionPhraseDetector
 from lexnlp.extract.ml.en.definitions.definition_term_detector import DefinitionTermDetector
+from lexnlp.ml.model_io import packaged_extra_trusted
 
 
 class LayeredDefinitionDetector:
@@ -36,21 +38,18 @@ class LayeredDefinitionDetector:
         self.term_join_sets = PhraseConstructorSettings(method=PhraseConstructorMethod.by_class, strict=False)
         self.initialized = False
 
-    def load_compressed(self, file_path: str):
+    def load_compressed(self, file_path: str, extra_trusted: tuple[str, ...] = ()):
         """
-        Loads archive with two model pickle files (model_definition,
-        model_term)
-        """
-        file_folder = os.path.dirname(file_path)
-        temp_folder = os.path.join(file_folder, "unpack_def_model_temp")
-        try:
-            shutil.rmtree(temp_folder)
-        # pylint: disable=bare-except
-        except:
-            pass
-        os.mkdir(temp_folder)
+        Loads archive with two model files (model_definition, model_term).
 
-        try:
+        The members are unpacked into a private temporary folder, so several
+        processes can load the same archive at once and the archive's own
+        folder may be read-only. ``extra_trusted`` names the types to allow in
+        the members beyond the loader's allow-list; the archive shipped in the
+        package needs none.
+        """
+        extra_trusted = packaged_extra_trusted(file_path) + tuple(extra_trusted)
+        with tempfile.TemporaryDirectory(prefix="lexnlp_def_model_") as temp_folder:
             with ZipFile(file_path) as z:
                 z.extractall(temp_folder)
 
@@ -61,13 +60,11 @@ class LayeredDefinitionDetector:
                 stem = os.path.splitext(file_name)[0]
                 member_path = os.path.join(temp_folder, file_name)
                 if stem == "definition":
-                    self.model_definition.load(member_path)
+                    self.model_definition.load(member_path, extra_trusted=extra_trusted)
                 elif stem == "term":
-                    self.model_term.load(member_path)
+                    self.model_term.load(member_path, extra_trusted=extra_trusted)
                 else:
                     raise RuntimeError(f'Found unknown file "{file_name}" in packed model')
-        finally:
-            shutil.rmtree(temp_folder, ignore_errors=True)
         self.initialized = True
 
     def get_annotations(self, sentence: str) -> list[DefinitionAnnotation]:

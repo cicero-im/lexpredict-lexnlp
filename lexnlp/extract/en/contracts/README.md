@@ -12,14 +12,15 @@ Download the default Scikit-Learn pipeline:
 
 ```python
 from lexnlp.ml.catalog.download import download_github_release
-download_github_release('pipeline/is-contract/<version>')
+
+download_github_release("pipeline/is-contract/<version>")
 ```
 
 Instantiate the classifier:
 
 ```python
-
 from lexnlp.extract.en.contracts.predictors import ProbabilityPredictorIsContract
+
 probability_predictor_is_contract: ProbabilityPredictorIsContract = ProbabilityPredictorIsContract()
 ```
 
@@ -27,7 +28,7 @@ Use the `ProbabilityPredictorIsContract`
 
 ```python
 probability_predictor_is_contract.is_contract(
-    text='...',
+    text="...",
     min_probability=0.5,
     return_probability=True,
 )

@@ -6,6 +6,7 @@ __maintainer__ = "LexPredict, LLC"
 __email__ = "support@contraxsuite.com"
 
 
+import builtins
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
@@ -54,10 +55,16 @@ class TestReadCsvArrow(TestCase):
         DataFrame (using the default pandas backend) and does NOT push a
         ``dtype_backend="pyarrow"`` argument through to ``pandas.read_csv``."""
 
-        # Force the ImportError branch in ``read_csv_arrow`` by hiding
-        # ``pyarrow`` from ``sys.modules``. Setting the entry to ``None``
-        # makes ``import pyarrow`` raise ``ImportError`` deterministically
-        # whether or not the package is installed in the environment.
+        # Make ``import pyarrow`` fail for ``pandas_config`` only. Hiding it from
+        # ``sys.modules`` would also hide it from pandas 3, which imports it
+        # lazily for its own string dtype once it has seen it installed.
+        real_import = builtins.__import__
+
+        def import_without_pyarrow(name, globals=None, locals=None, fromlist=(), level=0):
+            if name == "pyarrow" and globals and globals.get("__name__") == read_csv_arrow.__module__:
+                raise ImportError("pyarrow is hidden by this test")
+            return real_import(name, globals, locals, fromlist, level)
+
         captured: dict[str, dict] = {}
         original_read_csv = pd.read_csv
 
@@ -65,7 +72,7 @@ class TestReadCsvArrow(TestCase):
             captured["kwargs"] = dict(kwargs)
             return original_read_csv(*args, **kwargs)
 
-        with patch.dict("sys.modules", {"pyarrow": None}):
+        with patch("builtins.__import__", side_effect=import_without_pyarrow):
             with patch("pandas.read_csv", side_effect=spy_read_csv):
                 frame = read_csv_arrow(self.path)
         self.assertEqual(frame.shape, (2, 3))

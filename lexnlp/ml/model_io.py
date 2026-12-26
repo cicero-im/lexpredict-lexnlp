@@ -26,6 +26,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+import numpy
+from sklearn.linear_model import LogisticRegressionCV
 from skops.io import dump as _skops_dump
 from skops.io import get_untrusted_types
 from skops.io import load as _skops_load
@@ -90,6 +92,28 @@ DEFAULT_TRUSTED_ALLOWLIST: frozenset[str] = frozenset(
     }
 )
 
+#: Extra types trusted only for artifacts that ship inside the ``lexnlp``
+#: package. skops 0.15 stopped trusting ``Tree`` by default because a crafted
+#: tree can make sklearn read out of bounds (GHSA-qjp4-vm3r-x9pp). Our own
+#: artifacts are part of the installed package, so they are as trustworthy as
+#: the code; a tree from any other path must be allowed explicitly by the
+#: caller through ``extra_trusted``.
+PACKAGED_EXTRA_TRUSTED: tuple[str, ...] = ("sklearn.tree._tree.Tree",)
+
+_PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+
+
+def packaged_extra_trusted(path: str | Path) -> tuple[str, ...]:
+    """Return the extra types to trust for ``path``.
+
+    That is :data:`PACKAGED_EXTRA_TRUSTED` when ``path`` resolves to a file
+    inside the installed ``lexnlp`` package, and nothing otherwise.
+    """
+
+    if Path(path).resolve().is_relative_to(_PACKAGE_ROOT):
+        return PACKAGED_EXTRA_TRUSTED
+    return ()
+
 
 def is_skops_path(path: Path) -> bool:
     """Return ``True`` when ``path`` is a skops artifact (by suffix)."""
@@ -97,7 +121,7 @@ def is_skops_path(path: Path) -> bool:
     return path.suffix.lower() == CANONICAL_SUFFIX
 
 
-def load_bundled_model(legacy_path: str | Path, **load_kwargs: Any) -> Any:
+def load_bundled_model(legacy_path: str | Path, *, extra_trusted: tuple[str, ...] = ()) -> Any:
     """Load a bundled artifact, preferring its ``.skops`` sibling.
 
     LexNLP ships several legacy ``.pickle`` artifacts that have a re-exported
@@ -105,7 +129,8 @@ def load_bundled_model(legacy_path: str | Path, **load_kwargs: Any) -> Any:
     of falling through to the pickle ABI break call this helper, which:
 
     1. checks for ``Path(legacy_path).with_suffix('.skops')`` and loads that
-       (with ``trusted=True`` against :data:`DEFAULT_TRUSTED_ALLOWLIST`);
+       (with ``trusted=True`` against :data:`DEFAULT_TRUSTED_ALLOWLIST`, plus
+       :data:`PACKAGED_EXTRA_TRUSTED` when the file ships in the package);
     2. otherwise falls back to ``load_model(legacy_path)`` so callers can
        keep the bundled pickle for development setups that did not run
        ``scripts/reexport_bundled_sklearn_models.py``.
@@ -114,8 +139,12 @@ def load_bundled_model(legacy_path: str | Path, **load_kwargs: Any) -> Any:
     legacy = Path(legacy_path)
     skops_sibling = legacy.with_suffix(CANONICAL_SUFFIX)
     if skops_sibling.exists():
-        return load_model(skops_sibling, trusted=True, **load_kwargs)
-    return load_model(legacy, **load_kwargs)
+        return load_model(
+            skops_sibling,
+            trusted=True,
+            extra_trusted=packaged_extra_trusted(skops_sibling) + tuple(extra_trusted),
+        )
+    return load_model(legacy, extra_trusted=extra_trusted)
 
 
 def dump_model(obj: Any, path: Path) -> Path:
@@ -165,8 +194,8 @@ def _load_legacy(path: Path) -> Any:
     if suffix == ".cloudpickle":
         from cloudpickle import load as cloudpickle_load
 
-        with path.open("rb") as file:
-            return cloudpickle_load(file)
+        with path.open("rb") as file, _patched_sklearn_tree_loader():
+            return _patch_legacy_sklearn_estimator(cloudpickle_load(file))
     if suffix == ".joblib":
         return _load_legacy_joblib(path)
     # Reject unknown suffixes instead of attempting unsafe deserialization
@@ -183,6 +212,47 @@ def _load_legacy_joblib(path: Path) -> Any:
 
     with _patched_sklearn_tree_loader():
         return _patch_legacy_sklearn_estimator(joblib.load(path))
+
+
+_CATEGORICAL_TREE_ATTRIBUTES = (
+    "categorical_features",
+    "is_categorical_",
+    "_categorical_encoder",
+    "_preprocessor",
+    "_categorical_counts",
+)
+
+# Values of a tree node's ``split_kind`` (sklearn/tree/_utils.pxd).
+_SPLIT_LEAF = -1
+_SPLIT_NUMERIC = 0
+
+
+def _upgrade_tree_nodes(nodes: Any, expected_dtype: Any) -> Any:
+    """Return ``nodes`` in the node layout of the installed sklearn.
+
+    Fields added since the model was saved get the value that keeps its
+    predictions: missing values never go left (1.3) and every split is numeric
+    (1.10). An array that is not an older layout is returned untouched, for
+    sklearn's own validation to judge.
+    """
+
+    names = getattr(getattr(nodes, "dtype", None), "names", None)
+    expected_names = getattr(expected_dtype, "names", None)
+    if not names or not expected_names:
+        return nodes
+    added = set(expected_names) - set(names)
+    if (
+        not added
+        or not set(names) <= set(expected_names)
+        or not added <= {"missing_go_to_left", "left_cat_bitset", "split_kind"}
+    ):
+        return nodes
+    upgraded = numpy.zeros(nodes.shape, dtype=expected_dtype)
+    for name in names:
+        upgraded[name] = nodes[name]
+    if "split_kind" in added:
+        upgraded["split_kind"] = numpy.where(nodes["left_child"] == -1, _SPLIT_LEAF, _SPLIT_NUMERIC)
+    return upgraded
 
 
 def _patch_legacy_sklearn_estimator(obj: Any, _seen: set[int] | None = None) -> Any:
@@ -215,8 +285,20 @@ def _patch_legacy_sklearn_estimator(obj: Any, _seen: set[int] | None = None) -> 
         for _, step in obj.steps:
             _patch_legacy_sklearn_estimator(step, _seen)
 
+    # sklearn 1.10 reads ``LogisticRegressionCV.l1_ratios`` while predicting.
+    # Models fitted before it existed as a tuple have ``None`` or nothing there;
+    # ``(0.0,)`` is the pure-L2 default. It only affects fitting and tags, never
+    # the fitted coefficients.
+    if isinstance(obj, LogisticRegressionCV) and getattr(obj, "l1_ratios", None) is None:
+        obj.l1_ratios = (0.0,)
     if hasattr(obj, "base_estimator") and not hasattr(obj, "estimator"):
         obj.estimator = obj.base_estimator
+    # sklearn 1.10 added categorical features to trees and forests and reads
+    # these while predicting; ``None`` means every feature is numeric.
+    if hasattr(obj, "tree_") or hasattr(obj, "estimators_"):
+        for name in _CATEGORICAL_TREE_ATTRIBUTES:
+            if not hasattr(obj, name):
+                setattr(obj, name, None)
     if hasattr(obj, "tree_") and not hasattr(obj, "monotonic_cst"):
         obj.monotonic_cst = None
     if hasattr(obj, "estimators_") and not hasattr(obj, "monotonic_cst"):
@@ -247,12 +329,16 @@ def _patch_legacy_sklearn_estimator(obj: Any, _seen: set[int] | None = None) -> 
 
 @contextmanager
 def _patched_sklearn_tree_loader():
-    """Patch sklearn's tree-node validator so pre-1.3 models still load."""
+    """Let sklearn load trees saved by an older sklearn.
+
+    Two things changed: the layout of the node array (1.3 and 1.10, see
+    :func:`_upgrade_tree_nodes`), and the ``Tree`` constructor, which since 1.10
+    also takes the number of categories of each feature (-1 when numeric).
+    """
 
     _sklearn_patch_lock.acquire()
     try:
         try:
-            import numpy
             from sklearn.tree import _tree
         except ImportError:
             yield
@@ -261,26 +347,22 @@ def _patched_sklearn_tree_loader():
         original = _tree._check_node_ndarray
 
         def compat(node_ndarray, expected_dtype):
-            names = getattr(getattr(node_ndarray, "dtype", None), "names", None)
-            expected_names = getattr(expected_dtype, "names", None)
-            if (
-                names
-                and expected_names
-                and "missing_go_to_left" in expected_names
-                and "missing_go_to_left" not in names
-            ):
-                patched = numpy.empty(node_ndarray.shape, dtype=expected_dtype)
-                for name in names:
-                    patched[name] = node_ndarray[name]
-                patched["missing_go_to_left"] = 0
-                node_ndarray = patched
-            return original(node_ndarray, expected_dtype)
+            return original(_upgrade_tree_nodes(node_ndarray, expected_dtype), expected_dtype)
+
+        original_tree = _tree.Tree
+
+        def compat_tree(n_features, n_classes, n_outputs, *n_categories):
+            if not n_categories and "split_kind" in _tree.NODE_DTYPE.names:
+                n_categories = (numpy.full(n_features, -1, dtype=numpy.intp),)
+            return original_tree(n_features, n_classes, n_outputs, *n_categories)
 
         _tree._check_node_ndarray = compat
+        _tree.Tree = compat_tree
         try:
             yield
         finally:
             _tree._check_node_ndarray = original
+            _tree.Tree = original_tree
     finally:
         _sklearn_patch_lock.release()
 
@@ -353,4 +435,5 @@ def _load_skops(
             "allow-list via the ``extra_trusted`` argument if these are "
             "known-safe for your deployment."
         )
-    return _skops_load(path, trusted=declared)
+    with _patched_sklearn_tree_loader():
+        return _patch_legacy_sklearn_estimator(_skops_load(path, trusted=declared))

@@ -33,7 +33,8 @@ IN_CELL_CSV_NONE = ""
 SYS_OS_UNAME = os.uname()
 try:
     SYS_CPU_FREQ = psutil.cpu_freq()
-except FileNotFoundError:
+except (OSError, RuntimeError, SystemError):
+    # psutil cannot read the frequency on every machine (e.g. macOS 27).
     SYS_CPU_FREQ = None
 SYS_CPU_FREQ = SYS_CPU_FREQ.current if SYS_CPU_FREQ else None
 SYS_CPU_COUNT = psutil.cpu_count()

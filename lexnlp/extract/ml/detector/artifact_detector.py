@@ -26,8 +26,8 @@ class ArtifactDetector:
         self.model = None  # type: Optional[BaseTokenSequenceClassifierModel]
         self.join_token_settings = PhraseConstructorSettings()
 
-    def load(self, file_path: str):
-        self.model = BaseTokenSequenceClassifierModel.load_from_file(file_path)
+    def load(self, file_path: str, extra_trusted: tuple[str, ...] = ()):
+        self.model = BaseTokenSequenceClassifierModel.load_from_file(file_path, extra_trusted=extra_trusted)
 
     def load_compressed(self, file_path: str):
         self.model = BaseTokenSequenceClassifierModel.load_from_file_compressed(file_path)

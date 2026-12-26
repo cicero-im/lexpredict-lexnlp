@@ -73,10 +73,7 @@ Usage:
         
 
 ```python
-doc2vec_model: Doc2Vec = Doc2Vec(
-    ...,
-    callbacks=(TrainingCallback(),)
-)
+doc2vec_model: Doc2Vec = Doc2Vec(..., callbacks=(TrainingCallback(),))
 ```
 
 `lexnlp.ml.gensim_utils.DummyGensimKeyedVectors` is a drop-in replacement for Gensim's `KeyedVectors` and is useful for reducing file size.

@@ -106,18 +106,19 @@ class BaseTokenSequenceClassifierModel:
             pickle.dump(self, fw)
 
     @staticmethod
-    def load_from_file(save_path: str):
+    def load_from_file(save_path: str, extra_trusted: tuple[str, ...] = ()):
         """Load a model from ``save_path``.
 
         ``.skops`` artifacts go through the audited :mod:`lexnlp.ml.model_io`
-        loader; legacy pickle artifacts keep the ``renamed_load`` shim.
+        loader, which refuses types outside its allow-list unless they are
+        named in ``extra_trusted``; legacy pickle artifacts keep the ``renamed_load`` shim.
         """
         if str(save_path).lower().endswith(".skops"):
             from pathlib import Path
 
             from lexnlp.ml.model_io import load_model
 
-            return load_model(Path(save_path), trusted=True)
+            return load_model(Path(save_path), trusted=True, extra_trusted=extra_trusted)
         with open(save_path, "rb") as fr:
             model = renamed_load(fr)
         return model
