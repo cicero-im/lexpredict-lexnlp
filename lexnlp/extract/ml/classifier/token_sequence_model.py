@@ -189,7 +189,10 @@ class TokenSequenceClassifierModel(BaseTokenSequenceClassifierModel):
         num_tokens = len(tokens)
 
         # Setup return structure
-        feature_data = numpy.zeros((num_tokens, len(self.feature_list)), dtype=numpy.int8)
+        # Built with a wide type and narrowed at the end: numpy 2 refuses to store
+        # a position or length above 127 in an int8 array. The cast wraps, as
+        # older numpy did, because the models were trained on wrapped values.
+        feature_data = numpy.zeros((num_tokens, len(self.feature_list)), dtype=numpy.int32)
 
         for i in range(num_tokens):
             o = str(0)
@@ -275,4 +278,4 @@ class TokenSequenceClassifierModel(BaseTokenSequenceClassifierModel):
                             j, self._feature_index_map["0_" + f]
                         ]
 
-        return feature_data, tokens
+        return feature_data.astype(numpy.int8), tokens

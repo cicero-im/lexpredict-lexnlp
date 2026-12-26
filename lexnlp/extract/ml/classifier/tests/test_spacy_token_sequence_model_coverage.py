@@ -323,6 +323,18 @@ def _feature(model: SpacyTokenSequenceClassifierModel, data, row: int, name: str
 
 
 class TestGetFeatureData:
+    def test_values_above_127_wrap(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """The models were trained on int8 features that wrapped."""
+        import numpy
+
+        text = " ".join("a" * 130)
+        doc = FakeDoc([FakeToken("a", i * 2) for i in range(130)])
+        monkeypatch.setattr(spacy_model, "NLP_EN", lambda _: doc)
+        model = _make_data_model()
+        data, _ = model.get_feature_data(text)
+        assert data.dtype == numpy.int8
+        assert [_feature(model, data, row, "position") for row in (127, 128)] == [127, -128]
+
     def test_tokens_offsets_shape_and_dtype(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import numpy
 
