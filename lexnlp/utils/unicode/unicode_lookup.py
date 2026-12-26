@@ -33,6 +33,15 @@ UNICODE_CHAR_CATEGORY_MAPPING = _load_table(_FN_UNICODE_CHAR_CATEGORY_MAPPING, T
 UNICODE_CHAR_TOP_CATEGORY_MAPPING = _load_table(_FN_UNICODE_CHAR_TOP_CATEGORY_MAPPING, True)
 
 
+def _characters_in(table: pandas.DataFrame, categories: list[str]) -> list[str]:
+    """Return the characters of ``table`` whose general category is in ``categories``.
+
+    Built as a plain list: pandas stores strings as UTF-8, which cannot hold the
+    surrogate code points of category ``Cs``.
+    """
+    return [chr(int(value, 16)) for value in table.loc[table["general_category"].isin(categories), "value"]]
+
+
 def build_lookup_tables(
     fn_char_categories, fn_char_category_mapping, fn_char_top_category_mapping, table_source: str | None = None
 ):
@@ -80,82 +89,52 @@ def build_lookup_tables(
 
     # Get all punctuation characters
     punctuation_category_list = ["Pc", "Pd", "Ps", "Pe", "Pi", "Pf", "Po", "P"]
-    punctuation_character_set = (
-        df.loc[df["general_category"].isin(punctuation_category_list), "value"]
-        .apply(lambda x: chr(int(x, 16)))
-        .tolist()
-    )
+    punctuation_character_set = _characters_in(df, punctuation_category_list)
     print(punctuation_character_set[0:10])
 
     # Get all punctuation characters
     punctuation_start_category_list = ["Ps", "Pi"]
-    punctuation_start_character_set = (
-        df.loc[df["general_category"].isin(punctuation_start_category_list), "value"]
-        .apply(lambda x: chr(int(x, 16)))
-        .tolist()
-    )
+    punctuation_start_character_set = _characters_in(df, punctuation_start_category_list)
     print(punctuation_start_character_set[0:10])
 
     # Get all punctuation characters
     punctuation_end_category_list = ["Pe", "Pf"]
-    punctuation_end_character_set = (
-        df.loc[df["general_category"].isin(punctuation_end_category_list), "value"]
-        .apply(lambda x: chr(int(x, 16)))
-        .tolist()
-    )
+    punctuation_end_character_set = _characters_in(df, punctuation_end_category_list)
     print(punctuation_end_character_set[0:10])
 
     # Get all punctuation characters
     symbol_currency_category_list = ["Sc"]
-    symbol_currency_character_set = (
-        df.loc[df["general_category"].isin(symbol_currency_category_list), "value"]
-        .apply(lambda x: chr(int(x, 16)))
-        .tolist()
-    )
+    symbol_currency_character_set = _characters_in(df, symbol_currency_category_list)
     print(symbol_currency_character_set[0:10])
 
     # Get all math characters
     symbol_math_category_list = ["Sm"]
-    symbol_math_character_set = (
-        df.loc[df["general_category"].isin(symbol_math_category_list), "value"]
-        .apply(lambda x: chr(int(x, 16)))
-        .tolist()
-    )
+    symbol_math_character_set = _characters_in(df, symbol_math_category_list)
     print(symbol_math_character_set[0:10])
 
     # Get all math characters
     symbol_category_list = ["Sk", "So"]
-    symbol_character_set = (
-        df.loc[df["general_category"].isin(symbol_category_list), "value"].apply(lambda x: chr(int(x, 16))).tolist()
-    )
+    symbol_character_set = _characters_in(df, symbol_category_list)
     # symbol_character_set[0:10]
 
     # Get all math characters
     blankspace_category_list = ["Zs", "Zl", "Zp", "Cc", "Cf", "Cs"]
-    blankspace_character_set = (
-        df.loc[df["general_category"].isin(blankspace_category_list), "value"].apply(lambda x: chr(int(x, 16))).tolist()
-    )
+    blankspace_character_set = _characters_in(df, blankspace_category_list)
     print(blankspace_character_set[0:10])
 
     # Get all math characters
     space_category_list = ["Zs"]
-    space_character_set = (
-        df.loc[df["general_category"].isin(space_category_list), "value"].apply(lambda x: chr(int(x, 16))).tolist()
-    )
+    space_character_set = _characters_in(df, space_category_list)
     print(space_character_set[0:10])
 
     # Get all math characters
     line_category_list = ["Zl"]
-    line_character_set = (
-        df.loc[df["general_category"].isin(line_category_list), "value"].apply(lambda x: chr(int(x, 16))).tolist()
-    )
+    line_character_set = _characters_in(df, line_category_list)
     print(line_character_set[0:10])
 
     # Get all math characters
     para_category_list = ["Zp"]
-    para_character_set = (
-        df.loc[df["general_category"].isin(para_category_list), "value"].apply(lambda x: chr(int(x, 16))).tolist()
-    )
+    para_character_set = _characters_in(df, para_category_list)
     print(para_character_set[0:10])
 
     unicode_character_categories = {

@@ -78,7 +78,7 @@ class TestTrainHelpers:
 
         model = manager.train_logistic_regression()
 
-        assert model.penalty == "l1"
+        assert model.l1_ratio == 1
         assert model.solver == "saga"
         assert list(model.predict(manager.feature_df)) == [0, 1, 0, 1]
 

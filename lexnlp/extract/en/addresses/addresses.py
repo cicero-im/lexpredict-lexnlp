@@ -99,9 +99,9 @@ def load_classifier():
 
     skops_path = os.path.join(os.path.dirname(__file__), "addresses_clf.skops")
     if os.path.exists(skops_path):
-        from lexnlp.ml.model_io import load_model
+        from lexnlp.ml.model_io import load_bundled_model
 
-        return load_model(skops_path, trusted=True)
+        return load_bundled_model(skops_path)
     with open(NGRAM_CLASSIFIER_FN, "rb") as f:
         return renamed_load(f)
 

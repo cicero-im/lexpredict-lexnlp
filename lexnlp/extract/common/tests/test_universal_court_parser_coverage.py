@@ -111,3 +111,10 @@ class TestFindCourtByKeyColumn(TestCase):
             self.assertEqual(7 + found[0][2], match.entry_end)
         finally:
             tmpdir.cleanup()
+
+
+class TestMissingValues(TestCase):
+    def test_missing_cells_are_not_search_phrases(self) -> None:
+        """Empty cells can be read as NaN, which is truthy and not a string."""
+        values = pandas.Series(["Supreme Court", float("nan"), "", "Supreme Court", None])
+        self.assertEqual(UniversalCourtsParser.get_unique_col_values(values), ["Supreme Court"])

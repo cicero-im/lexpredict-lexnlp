@@ -47,3 +47,10 @@ class TestParsePtDates(TestCase):
         tester.test_and_raise_errors(
             partial(get_date_annotations, strict=False), "lexnlp/typed_annotations/pt/date/dates.txt", DateAnnotation
         )
+
+    def test_month_split_from_its_date_is_not_a_date(self):
+        """dateparser 1.5 also reports the month of a date that a line break split."""
+        text = "Lei nº 9.507, de 12 de \nnovembro de 1997, em relação"
+        surfaces = [ant.text.strip().lower() for ant in get_date_annotations(text=text, strict=False)]
+        self.assertNotIn("novembro", surfaces)
+        self.assertEqual([ant.text for ant in get_date_annotations(text="publicado ontem", strict=False)], ["ontem"])

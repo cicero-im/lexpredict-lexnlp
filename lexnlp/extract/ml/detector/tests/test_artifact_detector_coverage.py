@@ -67,13 +67,15 @@ class TestLoadPaths:
         sentinel = object()
         seen: dict[str, Any] = {}
 
-        def fake_load(path: str) -> object:
+        def fake_load(path: str, extra_trusted: tuple[str, ...] = ()) -> object:
             seen["path"] = path
+            seen["extra_trusted"] = extra_trusted
             return sentinel
 
         monkeypatch.setattr(BaseTokenSequenceClassifierModel, "load_from_file", staticmethod(fake_load))
         detector = ArtifactDetector()
-        detector.load(str(tmp_path / "model.bin"))
+        detector.load(str(tmp_path / "model.bin"), extra_trusted=("some.Type",))
+        assert seen["extra_trusted"] == ("some.Type",)
         assert detector.model is sentinel
         assert seen["path"] == str(tmp_path / "model.bin")
 

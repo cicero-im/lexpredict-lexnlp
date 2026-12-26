@@ -207,6 +207,10 @@ class PtDateParser(DateParser):
             # Still allow numeric-only surfaces that look like a DMY candidate.
             if not re.search(r"\d{1,2}[./-]\d{1,2}", token):
                 return False
+        # A month name alone ("novembro") is a fragment of a date that a line
+        # break split, not a date; dateparser 1.5 reports those too.
+        if token.lower() in _MONTH_NUMBER:
+            return False
         # Reject raw weekday abbreviations.
         first_word = re.split(r"[\s,.;]", token.lower(), maxsplit=1)[0]
         if first_word in self._WEEKDAY_PREFIXES and not re.search(r"\d{4}", token):

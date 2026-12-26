@@ -17,10 +17,12 @@ class _FixedSpanDetector:
     def __init__(self, spans: list[tuple[int, int]]) -> None:
         self.spans = spans
         self.load_paths: list[str] = []
+        self.extra_trusted: tuple[str, ...] | None = None
         self.train_calls: list[tuple[object, pandas.DataFrame, str, bool]] = []
 
-    def load(self, file_path: str) -> None:
+    def load(self, file_path: str, extra_trusted: tuple[str, ...] = ()) -> None:
         self.load_paths.append(file_path)
+        self.extra_trusted = extra_trusted
 
     def predict_text(self, sentence: str, join_settings=None, feature_mask=None):
         return list(self.spans)
@@ -71,6 +73,37 @@ class TestLoadCompressed(TestCase):
         self.assertEqual([Path(path).name for path in definition.load_paths], ["definition.skops"])
         self.assertEqual([Path(path).name for path in term.load_paths], ["term.pickle"])
         self.assertFalse((folder / "unpack_def_model_temp").exists())
+
+    def test_archive_outside_the_package_gets_no_extra_trust(self) -> None:
+        folder = Path(self._tmp())
+        archive = folder / "models.zip"
+        with ZipFile(archive, "w") as packed:
+            packed.writestr("definition.skops", b"def-model")
+            packed.writestr("term.skops", b"term-model")
+        detector = LayeredDefinitionDetector()
+        detector.model_definition = definition = _FixedSpanDetector([])
+        detector.model_term = term = _FixedSpanDetector([])
+        detector.load_compressed(str(archive))
+        self.assertEqual(definition.extra_trusted, ())
+        self.assertEqual(term.extra_trusted, ())
+        detector.load_compressed(str(archive), extra_trusted=("some.Type",))
+        self.assertEqual(definition.extra_trusted, ("some.Type",))
+        self.assertEqual(term.extra_trusted, ("some.Type",))
+
+    def test_loading_leaves_the_archive_folder_untouched(self) -> None:
+        # Parallel loads used to share (and delete) one folder next to the archive.
+        folder = Path(self._tmp())
+        archive = folder / "models.zip"
+        with ZipFile(archive, "w") as packed:
+            packed.writestr("definition.skops", b"def-model")
+        bystander = folder / "unpack_def_model_temp"
+        bystander.mkdir()
+        (bystander / "other-process.skops").write_bytes(b"in use")
+        detector = LayeredDefinitionDetector()
+        detector.model_definition = definition = _FixedSpanDetector([])
+        detector.load_compressed(str(archive))
+        self.assertTrue((bystander / "other-process.skops").exists())
+        self.assertFalse(Path(definition.load_paths[0]).is_relative_to(folder))
 
     def _tmp(self) -> str:
         import tempfile
