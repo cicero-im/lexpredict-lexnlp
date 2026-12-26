@@ -19,6 +19,7 @@ import datetime
 import os
 import random
 from collections.abc import Generator
+from dataclasses import dataclass
 from typing import Any
 
 # Third-party packages
@@ -82,6 +83,25 @@ def get_raw_date_list(text, strict=False, base_date=None, return_source=False, l
     return list(get_raw_dates(text, strict=strict, base_date=base_date, return_source=return_source, locale=locale))
 
 
+@dataclass
+class DateCandidate:
+    """A possible date found in a text, with the outcome of checking it.
+
+    ``date`` is set when the candidate was accepted; otherwise ``rejection``
+    says in a few words why it was dropped.
+    """
+
+    text: str
+    span: tuple[int, int]
+    props: dict[str, list[Any]]
+    date: datetime.date | datetime.datetime | None = None
+    rejection: str | None = None
+
+    @property
+    def accepted(self) -> bool:
+        return self.date is not None
+
+
 def get_raw_dates(text, strict=False, base_date=None, return_source=False, locale=None) -> Generator:
     """
     Yield raw candidate dates found in the input text before classifier-based filtering.
@@ -96,198 +116,146 @@ def get_raw_dates(text, strict=False, base_date=None, return_source=False, local
     Returns:
         Generator: Yields parsed `datetime.date` or `datetime.datetime` objects for each candidate, or `(date, (start, end))` tuples when `return_source` is True.
     """
-    if isinstance(locale, str):
-        locale = Locale(locale)
-    elif locale is None:
-        locale = Locale("")
-    # Setup base date
+    for candidate in iter_date_candidates(text, strict=strict, base_date=base_date, locale=locale):
+        if candidate.accepted:
+            yield (candidate.date, candidate.span) if return_source else candidate.date
+
+
+def iter_date_candidates(
+    text: str,
+    strict: bool = False,
+    base_date: datetime.datetime | None = None,
+    locale: str | Locale | None = None,
+) -> Generator[DateCandidate]:
+    """
+    Yield every candidate the finder sees, accepted or not, in text order.
+
+    Use this to find out why a date was not extracted; :func:`get_raw_dates`
+    yields the accepted dates only. The parameters are the same.
+    """
+    if not isinstance(locale, Locale):
+        locale = Locale(locale or "")
     if not base_date:
         base_date = datetime.datetime.now().replace(day=1, month=1, hour=0, minute=0, second=0, microsecond=0)
 
-    # Find potential dates
     date_finder = DateFinder(base_date=base_date)
+    # A copy on the instance: REPLACEMENTS belongs to the class, so adding the
+    # tokens in place would change every other DateFinder in the process.
+    extra_tokens = [token for token in date_finder.EXTRA_TOKENS_PATTERN.split("|") if token != "t"]
+    date_finder.REPLACEMENTS = date_finder.REPLACEMENTS | dict.fromkeys(extra_tokens, " ")
 
-    for extra_token in date_finder.EXTRA_TOKENS_PATTERN.split("|"):
-        if extra_token != "t":
-            date_finder.REPLACEMENTS[extra_token] = " "
+    previous: DateCandidate | None = None
+    for candidate_text, span, props in date_finder.extract_date_strings(text, strict=strict):
+        candidate = DateCandidate(candidate_text, span, props)
+        if previous is not None and not previous.accepted:
+            _take_ordinal_from_previous(candidate, previous)
+        candidate.rejection = _reject_by_parts(candidate)
+        if candidate.rejection is None:
+            _remove_extra_tokens(candidate)
+            candidate.rejection = _reject_by_cleaned_text(candidate)
+        if candidate.rejection is None:
+            _parse_candidate(candidate, date_finder, locale)
+        yield candidate
+        previous = candidate
 
-    # Iterate through possible matches
-    possible_dates = list(date_finder.extract_date_strings(text, strict=strict))
-    possible_matched = []
 
-    for i, possible_date in enumerate(possible_dates):
-        # Get
-        date_string = possible_date[0]
-        index = possible_date[1]
-        date_props = possible_date[2]
+def _take_ordinal_from_previous(candidate: DateCandidate, previous: DateCandidate) -> None:
+    """Join "1st" and "of June 2017", which the finder returns as two candidates."""
+    if not {"of", "OF"}.intersection(candidate.props["extra_tokens"]):
+        return
+    if len(previous.props["digits_modifier"]) != 1:
+        return
+    ordinal = previous.props["digits_modifier"].pop()
+    candidate.props["digits_modifier"].append(ordinal)
+    candidate.text = re.sub("st|nd|rd|th", "", ordinal) + candidate.text
 
-        # Cleanup "day of" strings
-        if "of" in date_props["extra_tokens"] or "OF" in date_props["extra_tokens"]:
-            num_dig_mod = len(possible_dates[i - 1][2]["digits_modifier"])
-            if i > 0 and not possible_matched[i - 1] and num_dig_mod == 1:
-                date_props["digits_modifier"].extend(possible_dates[i - 1][2]["digits_modifier"])
-                date_string = (
-                    possible_dates[i - 1][2]["digits_modifier"]
-                    .pop()
-                    .replace("st", "")
-                    .replace("nd", "")
-                    .replace("rd", "")
-                    .replace("th", "")
-                    + date_string
-                )
 
-        # Skip only digits modifiers
-        num_dig_mod = len(date_props["digits_modifier"])
-        num_dig = len(date_props["digits"])
-        num_days = len(date_props["days"])
-        num_month = len(date_props["months"])
-        num_slash = date_props["delimiters"].count("/")
-        num_point = date_props["delimiters"].count(".")
-        num_hyphen = date_props["delimiters"].count("-")
+def _reject_by_parts(candidate: DateCandidate) -> str | None:
+    """Reject on the parts the finder recognised, before any parsing."""
+    text, props = candidate.text, candidate.props
+    months, digits, delimiters = props["months"], props["digits"], props["delimiters"]
+    ordinals, extra_tokens = props["digits_modifier"], props["extra_tokens"]
+    num_slash, num_point, num_hyphen = (delimiters.count(symbol) for symbol in "/.-")
+    is_may = "".join(months).lower() == "may"
 
-        # Remove double months
-        if num_month > 1:
-            possible_matched.append(False)
-            continue
+    if len(months) > 1:
+        return "several months"
+    # "Dec*ided", "Mar*tin"
+    if months and extra_tokens and months[0] + extra_tokens[-1] in text:
+        return "month is part of a word"
+    if ordinals and not digits:
+        return "ordinal without a number"
+    if props["days"] and not digits:
+        return "weekday without a number"
+    if not months and not ordinals and len(digits) <= 1:
+        return "too few parts"
+    # "1 10"
+    if re.match(r"\d{1,2}\s+\d{1,2}", text):
+        return "two bare numbers"
+    if num_point and not months and not re.match(r"\d{2}\.\d{2}\.\d{2,4}", text):
+        return "decimal number"
+    # "Nil 62. Marquee"
+    if re.search(r"\d{2,4}\.\s*[A-Za-z]", text):
+        return "number ends a sentence"
+    if (num_slash == 1 or num_hyphen == 1) and len(digits) > 2:
+        return "fraction"
+    if any(len(digit) == 3 or digit.startswith("00") for digit in digits):
+        return "impossible number"
+    # "may" alone (a weekday without a number was rejected above), "13.2 may", "12.12may"
+    if is_may and (not digits or num_point + num_slash + num_hyphen > 0):
+        return "the word may"
+    return None
 
-        # Remove wrong months like Dec*ided or Mar*tin
-        if (
-            num_month == 1
-            and date_props["extra_tokens"]
-            and (date_props["months"][0] + date_props["extra_tokens"][-1]) in date_string
-        ):
-            possible_matched.append(False)
-            continue
 
-        # Check strange strings
-        if num_dig_mod > 0 and num_dig == 0:
-            possible_matched.append(False)
-            continue
+def _remove_extra_tokens(candidate: DateCandidate) -> None:
+    for token in sorted(candidate.props["extra_tokens"], key=len, reverse=True):
+        if token.lower() not in ("to", "t"):
+            candidate.text = candidate.text.replace(token, "")
+    candidate.text = candidate.text.strip()
+    candidate.props["extra_tokens"] = []
 
-        # Skip DOW only
-        if num_days > 0 and num_dig == 0:
-            possible_matched.append(False)
-            continue
 
-        # Skip DOM only
-        if num_month == 0 and num_dig_mod == 0 and num_dig <= 1:
-            possible_matched.append(False)
-            continue
+def _reject_by_cleaned_text(candidate: DateCandidate) -> str | None:
+    if len(candidate.text) > DATE_MAX_LENGTH:
+        return "too long"
+    if not candidate.props["months"] and not set("".join(candidate.props["delimiters"])) - {",", " ", "\n", "\t"}:
+        return "numbers only"
+    return None
 
-        # Skip odd date like "1 10"
-        if re.match(r"\d{1,2}\s+\d{1,2}", date_string):
-            possible_matched.append(False)
-            continue
 
-        # Skip floats
-        if num_point and not num_month and not re.match(r"\d{2}\.\d{2}\.\d{2,4}", date_string):
-            possible_matched.append(False)
-            continue
-
-        # Skip odd months from string like "Nil 62. Marquee"
-        if re.search(r"\d{2,4}\.\s*[A-Za-z]", date_string):
-            possible_matched.append(False)
-            continue
-
-        # Skip fractions
-        if (num_slash == 1 or num_hyphen == 1) and num_dig > 2:
-            possible_matched.append(False)
-            continue
-
-        # Skip three-digit blocks and double zero years
-        found_triple = False
-        found_dz = False
-        for digit in date_props["digits"]:
-            if len(digit) == 3:
-                found_triple = True
-            if digit.startswith("00"):
-                found_dz = True
-        if found_triple or found_dz:
-            possible_matched.append(False)
-            continue
-
-        # Skip "may" alone
-        if num_dig == 0 and num_days == 0 and "".join(date_props["months"]).lower() == "may":
-            possible_matched.append(False)
-            continue
-
-        # Skip cases like "13.2 may" or "12.12may"
-        if num_dig > 0 and (num_point + num_slash + num_hyphen) > 0 and "".join(date_props["months"]).lower() == "may":
-            possible_matched.append(False)
-            continue
-
-        # Cleanup
-        for token in sorted(date_props["extra_tokens"], key=len, reverse=True):
-            if token.lower() in ["to", "t"]:
-                continue
-            date_string = date_string.replace(token, "")
-        date_string = date_string.strip()
-        date_props["extra_tokens"] = []
-
-        # Skip strings too long
-        if len(date_string) > DATE_MAX_LENGTH:
-            possible_matched.append(False)
-            continue
-
-        # Skip numbers only
-        match_delims = set("".join(date_props["delimiters"]))
-        bad_delims = {",", " ", "\n", "\t"}
-        len_diff_set = len(match_delims - bad_delims)
-        if len_diff_set == 0 and num_month == 0:
-            possible_matched.append(False)
-            continue
-
-        # Parse and skip nones
-        date = None
+def _parse_candidate(candidate: DateCandidate, date_finder: DateFinder, locale: Locale) -> None:
+    """Parse the candidate, setting either its date or the reason it is not one."""
+    date = None
+    for attempt in _shorter_and_shorter(candidate.text):
         try:
-            date_string_tokens = date_string.split()
-            for cutter in range(len(date_string_tokens)):
-                for direction in (0, 1):
-                    if cutter > 0:
-                        if direction:
-                            _date_string_tokens = date_string_tokens[cutter:]
-                        else:
-                            _date_string_tokens = date_string_tokens[:-cutter]
-                        date_string = " ".join(_date_string_tokens)
-                    try:
-                        date = date_finder.parse_date_string(date_string, date_props, locale=locale)
-                    # pylint: disable=broad-except
-                    except Exception:
-                        date = None
-                    if date:
-                        break
-                else:
-                    continue  # executed if the loop ended normally (no break)
-                break  # executed if 'continue' was skipped (break)
-        # Unreachable: date_string is always str (yielded by DateFinder), so
-        # split/slice/join cannot raise TypeError, and any TypeError from
-        # parse_date_string is already swallowed by the inner except Exception.
-        except TypeError:  # pragma: no cover
-            possible_matched.append(False)
-            continue
-
-        if date and not check_date_parts_are_in_date(date, date_props):
+            date = date_finder.parse_date_string(attempt, candidate.props, locale=locale)
+        except Exception:  # pylint: disable=broad-except
             date = None
+        if date:
+            break
+    if not date:
+        candidate.rejection = "not a date"
+        return
+    if not check_date_parts_are_in_date(date, candidate.props):
+        candidate.rejection = "parts do not match the date"
+        return
+    # for case when datetime.datetime(2001, 1, 22, 20, 1, tzinfo=tzoffset(None, -104400))
+    try:
+        date.isoformat()
+    except ValueError:
+        candidate.rejection = "impossible time zone"
+        return
+    candidate.date = date.date() if date.hour == 0 and date.minute == 0 else date
 
-        if not date:
-            possible_matched.append(False)
-            continue
-        # for case when datetime.datetime(2001, 1, 22, 20, 1, tzinfo=tzoffset(None, -104400))
-        if hasattr(date, "tzinfo"):
-            try:
-                _ = date.isoformat()
-            except ValueError:
-                possible_matched.append(False)
-                continue
-        possible_matched.append(True)
 
-        if isinstance(date, datetime.datetime) and date.hour == 0 and date.minute == 0:
-            date = date.date()
-        # Append
-        if return_source:
-            yield (date, index)
-        else:
-            yield date
+def _shorter_and_shorter(text: str) -> Generator[str]:
+    """Yield the text, then the text with 1, 2, ... words cut from its end or its start."""
+    words = text.split()
+    if words:
+        yield text
+    for cut in range(1, len(words)):
+        yield " ".join(words[:-cut])
+        yield " ".join(words[cut:])
 
 
 def check_date_parts_are_in_date(date: datetime.datetime, date_props: dict[str, list[Any]]) -> bool:
