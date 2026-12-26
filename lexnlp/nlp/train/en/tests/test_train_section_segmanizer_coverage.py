@@ -11,6 +11,7 @@ from __future__ import annotations
 import pandas
 import pytest
 
+from lexnlp.nlp.en.segments.sections import build_section_break_features
 from lexnlp.nlp.train.en import train_section_segmanizer as seg_module
 from lexnlp.nlp.train.en.train_section_segmanizer import SectionSegmentizerTrainManager
 
@@ -52,10 +53,16 @@ class TestBuildFeatures:
         assert manager.target_data == [1, 0, 1, 0, 0, 0]
         assert manager.feature_df is not None
         assert manager.feature_df.shape[0] == 6
-        assert manager.feature_df.shape[1] == len(manager.feature_data[0])
+        # Lines near a document edge have a narrower window, so no single row has
+        # every column; the frame holds the union and marks the gaps with -1.
+        assert set(manager.feature_df.columns) == set().union(*manager.feature_data)
+        assert manager.feature_df.loc[0, "line_len_-1"] == -1
+        assert manager.feature_df.loc[1, "line_len_-1"] == len("Section 1")
         assert "section" in manager.feature_data[0]
 
-    def test_short_document_leaves_window_loop_empty(self, tmp_path, monkeypatch) -> None:
+    def test_short_document_builds_one_row_per_line(self, tmp_path, monkeypatch) -> None:
+        """This used to raise UnboundLocalError: the window loop never ran, so
+        the keyword checks read a loop variable that was never assigned."""
         doc = tmp_path / "tiny.txt"
         doc.write_text("only\nthree\nlines\n", encoding="utf-8")
         monkeypatch.setattr(
@@ -64,8 +71,9 @@ class TestBuildFeatures:
             lambda positions, target_path, mapping: {str(doc): []},
         )
         manager = SectionSegmentizerTrainManager()
-        with pytest.raises(UnboundLocalError):
-            manager.build_features("repo", "target")
+        manager.build_features("repo", "target")
+        assert len(manager.feature_data) == 3
+        assert manager.target_data == [0, 0, 0]
 
 
 class TestTrainHelpers:
@@ -150,75 +158,57 @@ class TestBuildDocumentDistribution:
 
 
 class TestBuildSectionBreakFeatures:
-    def test_start_line_shrinks_pre_window(self) -> None:
-        # NOTE: the section/article keyword flags below the window loop read
-        # the *last* window line (lines[3] here), not lines[line_id].
+    def test_window_defaults_survive_short_windows(self) -> None:
+        """The shortened window used to be written back to the manager, so one
+        line near a document edge narrowed the window of every later line."""
         manager = SectionSegmentizerTrainManager()
         lines = ["Section 1", "body", "tail", "more", "end"]
-        features = manager._build_section_break_features(lines, 0)
-        assert manager.line_window_pre == 0
-        assert "line_len_0" in features
-        assert "line_lenstrip_0" in features
-        assert features["line_len_0"] == len("Section 1")
-        assert features["section"] == 0
-        assert features["Section"] == 0
-        assert features["sw_section"] == 0
+        first = manager._build_section_break_features(lines, 0)
+        last = manager._build_section_break_features(lines, 4)
+        assert (manager.line_window_pre, manager.line_window_post) == (3, 3)
+        assert first["line_len_0"] == len("Section 1")
+        assert "line_len_-1" not in first
+        assert "line_len_-3" in last
+        assert "line_len_1" not in last
 
-    def test_end_line_shrinks_post_window_and_skips_out_of_range(self) -> None:
+    @pytest.mark.parametrize("line_count", [1, 2, 3, 4, 5, 6, 7, 12])
+    def test_training_features_match_runtime_features(self, line_count) -> None:
+        """A model is only usable if it is trained on the features the runtime
+        computes, for every line of a document."""
         manager = SectionSegmentizerTrainManager()
-        lines = ["l0", "l1", "l2", "l3", "l4"]
-        features = manager._build_section_break_features(lines, 4)
-        assert manager.line_window_post == 1
-        assert "line_len_1" not in features
-        assert "line_len_0" in features
-        assert "line_len_-3" in features
+        lines = [f"Section {n}. ARTICLE" if n % 3 == 0 else f"plain text {n};" for n in range(line_count)]
+        for line_id in range(line_count):
+            expected = build_section_break_features(lines, line_id, 3, 3, include_doc={"doc_char_a": 0.5})
+            assert manager._build_section_break_features(lines, line_id, include_doc={"doc_char_a": 0.5}) == expected
 
-    def test_keyword_flags(self) -> None:
-        # Keyword flags are read from the last window line, so the keyword
-        # line is placed at index 3 (window for line_id=0 covers 0..3).
+    def test_keyword_flags_ignore_neighbouring_lines(self) -> None:
         manager = SectionSegmentizerTrainManager()
-        lines = ["x", "y", "z", "section SECTION Section article ARTICLE Article", "w", "v"]
-        features = manager._build_section_break_features(lines, 0)
-        assert features["section"] == 1
-        assert features["SECTION"] == 1
-        assert features["Section"] == 1
-        assert features["article"] == 1
-        assert features["ARTICLE"] == 1
-        assert features["Article"] == 1
-        assert features["sw_section"] == 1
+        features = manager._build_section_break_features(["Section One", "plain text", "Article Ten"], 1)
+        flags = ("section", "SECTION", "Section", "article", "ARTICLE", "Article", "sw_section", "sw_article")
+        assert [features[flag] for flag in flags] == [0] * len(flags)
+
+    def test_keyword_flags_come_from_the_target_line(self) -> None:
+        manager = SectionSegmentizerTrainManager()
+        lines = ["x", "section SECTION Section article ARTICLE Article", "y", "z", "w", "v"]
+        features = manager._build_section_break_features(lines, 1)
+        flags = ("section", "SECTION", "Section", "article", "ARTICLE", "Article", "sw_section")
+        assert [features[flag] for flag in flags] == [1] * len(flags)
         assert features["sw_article"] == 0
-        assert features["first_char_punct"] is False
-        assert features["last_char_punct"] is False
-        assert features["first_char_number"] is False
-        assert features["last_char_number"] is False
 
-    def test_article_prefix_and_punct_digit_edges(self) -> None:
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            ("Article 1. terms:", (False, True, False, False)),
+            ("1st section 2", (False, False, True, True)),
+            ("(a) text", (True, False, False, False)),
+            ("", (False, False, False, False)),
+        ],
+    )
+    def test_edge_character_flags(self, line, expected) -> None:
         manager = SectionSegmentizerTrainManager()
-        lines = ["x", "y", "z", "Article 1. terms:", "w", "v"]
-        features = manager._build_section_break_features(lines, 0)
-        assert features["sw_article"] == 1
-        assert features["sw_section"] == 0
-        assert features["first_char_number"] is False
-        assert features["last_char_punct"] is True
-
-    def test_digit_first_and_last(self) -> None:
-        manager = SectionSegmentizerTrainManager()
-        lines = ["x", "y", "z", "1st section 2", "w", "v"]
-        features = manager._build_section_break_features(lines, 0)
-        assert features["first_char_number"] is True
-        assert features["last_char_number"] is True
-        assert features["first_char_punct"] is False
-
-    def test_empty_line_flags_are_false(self) -> None:
-        manager = SectionSegmentizerTrainManager()
-        lines = ["x", "y", "z", "", "w", "v"]
-        features = manager._build_section_break_features(lines, 0)
-        assert features["section"] == 0
-        assert features["sw_section"] == 0
-        assert features["first_char_punct"] is False
-        assert features["last_char_punct"] is False
-        assert features["first_char_number"] is False
-        assert features["last_char_number"] is False
+        features = manager._build_section_break_features(["x", line, "y", "z", "w", "v"], 1)
+        names = ("first_char_punct", "last_char_punct", "first_char_number", "last_char_number")
+        assert tuple(features[name] for name in names) == expected
 
     def test_char_counts_and_doc_distribution(self) -> None:
         manager = SectionSegmentizerTrainManager()

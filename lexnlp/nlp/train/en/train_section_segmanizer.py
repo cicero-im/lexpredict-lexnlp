@@ -9,7 +9,6 @@ __email__ = "support@contraxsuite.com"
 import codecs
 import os
 import string
-import unicodedata
 from collections import OrderedDict
 
 import joblib
@@ -738,58 +737,23 @@ class SectionSegmentizerTrainManager:
 
     def _build_section_break_features(self, lines, line_id, characters=string.printable, include_doc=None):
         """
-        Build a feature vector for a given line ID with given parameters.
+        Build the feature vector for one line, using the manager's window sizes.
+
+        This calls the function the runtime segmenter uses, because a model has
+        to be trained on the same features it is later given. The separate copy
+        that used to live here had drifted: it wrote the shortened window back
+        to the manager, so every line after the first saw a narrower context,
+        and it read the keyword checks from the last line of the window instead
+        of from ``lines[line_id]``.
         """
-        # Feature vector
-        v = {}
+        # Imported here because the module loads the bundled model on import.
+        from lexnlp.nlp.en.segments.sections import build_section_break_features
 
-        # Check start offset
-        if line_id < self.line_window_pre:
-            self.line_window_pre = line_id
-
-        # Check final offset
-        if (line_id + self.line_window_post) >= len(lines):
-            self.line_window_post = len(lines) - self.line_window_post - 1
-
-        # Iterate through window
-        for i in range(-self.line_window_pre, self.line_window_post + 1):
-            try:
-                line = lines[line_id + i]
-            except IndexError:
-                continue
-
-            # Count length
-            v[f"line_len_{i}"] = len(line)
-            v[f"line_lenstrip_{i}"] = len(line.strip())
-            v[f"line_title_case_{i}"] = line == line.title()
-            v[f"line_upper_case_{i}"] = line == line.upper()
-
-            # Count characters
-            v[f"line_n_alpha_{i}"] = sum([1 for c in line if unicodedata.category(c).startswith("L")])
-            v[f"line_n_number_{i}"] = sum([1 for c in line if unicodedata.category(c).startswith("N")])
-            v[f"line_n_punct_{i}"] = sum([1 for c in line if unicodedata.category(c).startswith("P")])
-            v[f"line_n_whitespace_{i}"] = sum([1 for c in line if unicodedata.category(c).startswith("Z")])
-
-        # Simple checks
-        v["section"] = 1 if "section" in line else 0
-        v["SECTION"] = 1 if "SECTION" in line else 0
-        v["Section"] = 1 if "Section" in line else 0
-        v["article"] = 1 if "article" in line else 0
-        v["ARTICLE"] = 1 if "ARTICLE" in line else 0
-        v["Article"] = 1 if "Article" in line else 0
-        v["sw_section"] = 1 if line.strip().lower().startswith("section") else 0
-        v["sw_article"] = 1 if line.strip().lower().startswith("article") else 0
-        v["first_char_punct"] = (line.strip()[0] in string.punctuation) if len(line.strip()) > 0 else False
-        v["last_char_punct"] = (line.strip()[-1] in string.punctuation) if len(line.strip()) > 0 else False
-        v["first_char_number"] = (line.strip()[0] in string.digits) if len(line.strip()) > 0 else False
-        v["last_char_number"] = (line.strip()[-1] in string.digits) if len(line.strip()) > 0 else False
-
-        # Build character vector
-        for c in characters:
-            v[f"char_{c}"] = lines[line_id].count(c)
-
-        # Add doc if requested
-        if include_doc:
-            v.update(include_doc)
-
-        return v
+        return build_section_break_features(
+            lines,
+            line_id,
+            self.line_window_pre,
+            self.line_window_post,
+            characters=characters,
+            include_doc=include_doc,
+        )
