@@ -128,6 +128,7 @@ class RegulationsParser:
 
     def load_trigger_words(self) -> None:
         """Populate ``start_triggers`` from CSV or injected DataFrame."""
+        path = None
         if self.regulations_dataframe is None:
             path = os.path.join(lexnlp_base_path, "lexnlp/config/es/es_regulations.csv")
             self.regulations_dataframe = read_csv(
@@ -139,6 +140,10 @@ class RegulationsParser:
         subset = self.regulations_dataframe[["trigger", "position"]]
         tuples = [tuple(x) for x in subset.values]
         self.start_triggers = [t[0] for t in tuples if t[1] == "start"]
+        # ``on_bad_lines="skip"`` would otherwise turn a damaged file into a
+        # parser that silently finds nothing. An injected frame may be empty.
+        if path and not self.start_triggers:
+            raise ValueError(f"No regulation triggers loaded from {path}")
 
     # --- extraction helpers --------------------------------------------
 

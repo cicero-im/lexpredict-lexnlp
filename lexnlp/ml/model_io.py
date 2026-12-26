@@ -28,6 +28,7 @@ from typing import Any
 
 import numpy
 from sklearn.linear_model import LogisticRegressionCV
+from sklearn.tree import _tree
 from skops.io import dump as _skops_dump
 from skops.io import get_untrusted_types
 from skops.io import load as _skops_load
@@ -36,7 +37,10 @@ LOGGER = logging.getLogger(__name__)
 
 CANONICAL_SUFFIX = ".skops"
 _LEGACY_SUFFIXES = frozenset({".pickle", ".pkl", ".cloudpickle", ".joblib"})
+#: Guards ``_active_tree_shims``; held only to install or remove the shims.
 _sklearn_patch_lock = threading.Lock()
+#: Number of loads in progress, and sklearn's own functions to put back.
+_active_tree_shims: dict[str, Any] = {"loads": 0, "originals": None}
 
 #: Explicit allow-list of custom-type names accepted when loading a skops
 #: artifact with ``trusted=True``. Anything outside this set causes a load
@@ -334,37 +338,42 @@ def _patched_sklearn_tree_loader():
     Two things changed: the layout of the node array (1.3 and 1.10, see
     :func:`_upgrade_tree_nodes`), and the ``Tree`` constructor, which since 1.10
     also takes the number of categories of each feature (-1 when numeric).
+
+    The shims are installed by the first load and removed by the last. No lock
+    is held while loading: unpickling a model can import a module that loads
+    another one, in this thread or in one that is waiting for the same import.
+    Trees in the current format pass through the shims unchanged.
     """
 
-    _sklearn_patch_lock.acquire()
+    with _sklearn_patch_lock:
+        if _active_tree_shims["loads"] == 0:
+            _active_tree_shims["originals"] = _install_tree_shims()
+        _active_tree_shims["loads"] += 1
     try:
-        try:
-            from sklearn.tree import _tree
-        except ImportError:
-            yield
-            return
-
-        original = _tree._check_node_ndarray
-
-        def compat(node_ndarray, expected_dtype):
-            return original(_upgrade_tree_nodes(node_ndarray, expected_dtype), expected_dtype)
-
-        original_tree = _tree.Tree
-
-        def compat_tree(n_features, n_classes, n_outputs, *n_categories):
-            if not n_categories and "split_kind" in _tree.NODE_DTYPE.names:
-                n_categories = (numpy.full(n_features, -1, dtype=numpy.intp),)
-            return original_tree(n_features, n_classes, n_outputs, *n_categories)
-
-        _tree._check_node_ndarray = compat
-        _tree.Tree = compat_tree
-        try:
-            yield
-        finally:
-            _tree._check_node_ndarray = original
-            _tree.Tree = original_tree
+        yield
     finally:
-        _sklearn_patch_lock.release()
+        with _sklearn_patch_lock:
+            _active_tree_shims["loads"] -= 1
+            if _active_tree_shims["loads"] == 0:
+                _tree._check_node_ndarray, _tree.Tree = _active_tree_shims["originals"]
+                _active_tree_shims["originals"] = None
+
+
+def _install_tree_shims() -> tuple[Any, Any]:
+    """Replace sklearn's node check and ``Tree``; return the originals."""
+    original_check, original_tree = _tree._check_node_ndarray, _tree.Tree
+
+    def compat(node_ndarray, expected_dtype):
+        return original_check(_upgrade_tree_nodes(node_ndarray, expected_dtype), expected_dtype)
+
+    def compat_tree(n_features, n_classes, n_outputs, *n_categories):
+        if not n_categories and "split_kind" in _tree.NODE_DTYPE.names:
+            n_categories = (numpy.full(n_features, -1, dtype=numpy.intp),)
+        return original_tree(n_features, n_classes, n_outputs, *n_categories)
+
+    _tree._check_node_ndarray = compat
+    _tree.Tree = compat_tree
+    return original_check, original_tree
 
 
 def load_model(

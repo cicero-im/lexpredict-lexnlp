@@ -217,7 +217,7 @@ class ParsingError:
         parts = [
             f"message={self.message}" if self.message else "",
             f"case={self.case_index}" if self.case_index >= 0 else "",
-            f"annotation={self.check_index}" if self.check_index >= 0 else "",
+            f"annotation={self.check_index}" if self.check_index is not None and self.check_index >= 0 else "",
             f"message={self.message}" if self.message else "",
             f"exception={self.exception}" if self.exception else "",
         ]
@@ -288,13 +288,15 @@ class TypedAnnotationsTester:
             case = self.test_cases[case_index]
             try:
                 ants = self.parsing_method(case.text)
+                # Extractors are generators: most of their errors surface here.
+                if isinstance(ants, types.GeneratorType):
+                    ants = list(ants)
             except Exception as e:  # pylint:disable=broad-except
-                self.errors.append(ParsingError(message=f"Exception while parsing {case_index} case.", exception=e))
+                message = f"Exception while parsing {case_index} case: {e!r}"
+                self.errors.append(ParsingError(message=message, exception=e, case_index=case_index))
+                self.tests_failed += 1
                 continue
             errors_before = len(self.errors)
-
-            if isinstance(ants, types.GeneratorType):
-                ants = list(ants)
 
             self.check_case_annotations(ants, case, case_index)
 
