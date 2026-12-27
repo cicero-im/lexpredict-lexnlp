@@ -11,9 +11,8 @@ import tempfile
 from shutil import copyfile
 from unittest import TestCase
 
-import joblib
-
 from lexnlp import get_module_path
+from lexnlp.ml.model_io import load_bundled_model
 from lexnlp.nlp.en.segments.sections import SectionSegmenterModel, get_section_spans
 from lexnlp.nlp.train.en.train_section_segmanizer import SectionSegmentizerTrainManager
 
@@ -28,7 +27,7 @@ class TestTrainSectionSegmentizer(TestCase):
     def find_closest_model(self):
         from lexnlp.nlp.en.segments.sections import MODULE_PATH as SECTIONS_MODULE_PATH
 
-        target_path = os.path.join(SECTIONS_MODULE_PATH, "section_segmenter.pickle")
+        target_path = os.path.join(SECTIONS_MODULE_PATH, "section_segmenter.skops")
 
         iterations = 25
         error, new_error = self.get_error(), 0
@@ -36,11 +35,11 @@ class TestTrainSectionSegmentizer(TestCase):
         print(f"Initial square error: {error}")
 
         tmpdir = tempfile.gettempdir()
-        dump_model_path = os.path.join(tmpdir, "model_dump.pickle")
+        dump_model_path = os.path.join(tmpdir, "model_dump.skops")
         copyfile(target_path, dump_model_path)
         for _ in range(iterations):
             self.train_and_dump()
-            SectionSegmenterModel.SECTION_SEGMENTER_MODEL = joblib.load(target_path)
+            SectionSegmenterModel.SECTION_SEGMENTER_MODEL = load_bundled_model(target_path)
 
             new_error = self.get_error()
             if new_error < error:

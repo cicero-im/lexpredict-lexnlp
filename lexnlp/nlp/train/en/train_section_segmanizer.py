@@ -7,11 +7,11 @@ __email__ = "support@contraxsuite.com"
 
 
 import codecs
-import os
 import string
 from collections import OrderedDict
+from pathlib import Path
 
-import joblib
+import numpy
 import pandas
 import sklearn
 import sklearn.ensemble
@@ -19,6 +19,7 @@ import sklearn.linear_model
 import sklearn.metrics
 import sklearn.tree
 
+from lexnlp.ml.model_io import dump_model
 from lexnlp.nlp.train.train_data_manager import ensure_documents_in_folder
 
 SECTION_BREAK_POSITIONS = {
@@ -330,7 +331,8 @@ SECTION_BREAK_POSITIONS = {
         87,
         91,
         95,
-        99118,
+        99,
+        118,
         122,
         126,
         130,
@@ -635,8 +637,14 @@ class SectionSegmentizerTrainManager:
                     # print(file_lines[line_id])
                     pass
                 # Convert to DF
-        self.feature_df = pandas.DataFrame(self.feature_data).fillna(-1)
+        # Sorted, because ``get_sections`` sends its columns sorted by name and
+        # without the names: a model trained on another order reads the wrong ones.
+        self.feature_df = pandas.DataFrame(self.feature_data).fillna(-1).sort_index(axis="columns")
         print(f"Feature df dimensions: {self.feature_df.shape}")
+
+    def _feature_matrix(self) -> numpy.ndarray:
+        """The features as the plain array that the runtime also passes."""
+        return self.feature_df.to_numpy(dtype=float)
 
     def train_logistic_regression(self):
         # Build model
@@ -645,10 +653,10 @@ class SectionSegmentizerTrainManager:
         # saga is the solver that supports l1. ``l1_ratio=1`` is the pure l1
         # penalty; sklearn 1.10 removed the ``penalty`` argument.
         model_log = sklearn.linear_model.LogisticRegression(l1_ratio=1, C=10.0, solver="saga")
-        model_log.fit(self.feature_df, self.target_data)
+        model_log.fit(self._feature_matrix(), self.target_data)
 
         # Assess model
-        predicted_log = model_log.predict(self.feature_df)
+        predicted_log = model_log.predict(self._feature_matrix())
         print(sklearn.metrics.classification_report(self.target_data, predicted_log))
         print(sklearn.metrics.f1_score(self.target_data, predicted_log))
         return model_log
@@ -656,10 +664,10 @@ class SectionSegmentizerTrainManager:
     def train_extra_trees_classifier(self):
         # Build model
         model_et = sklearn.ensemble.ExtraTreesClassifier(n_estimators=50)
-        model_et.fit(self.feature_df, self.target_data)
+        model_et.fit(self._feature_matrix(), self.target_data)
 
         # Assess model
-        predicted_et = model_et.predict(self.feature_df)
+        predicted_et = model_et.predict(self._feature_matrix())
         print(sklearn.metrics.classification_report(self.target_data, predicted_et))
         print(sklearn.metrics.f1_score(self.target_data, predicted_et))
         return model_et
@@ -667,10 +675,10 @@ class SectionSegmentizerTrainManager:
     def train_decision_tree(self):
         # Build model
         model_dt = sklearn.tree.DecisionTreeClassifier(max_leaf_nodes=256, max_features=256)
-        model_dt.fit(self.feature_df, self.target_data)
+        model_dt.fit(self._feature_matrix(), self.target_data)
 
         # Assess model
-        predicted_dt = model_dt.predict(self.feature_df)
+        predicted_dt = model_dt.predict(self._feature_matrix())
         print(sklearn.metrics.classification_report(self.target_data, predicted_dt))
         print(sklearn.metrics.f1_score(self.target_data, predicted_dt))
         return model_dt
@@ -678,14 +686,14 @@ class SectionSegmentizerTrainManager:
     @classmethod
     def dump_model_on_project_level(cls, model) -> None:
         """
-        Pickles the model obtained in one of the methods:
+        Save the model as the one ``get_sections`` loads.
+
+        That is the ``.skops`` file. A ``.pickle`` next to it is ignored.
         """
         from lexnlp.nlp.en.segments.sections import MODULE_PATH as SECTIONS_MODULE_PATH
 
-        target_path = os.path.join(SECTIONS_MODULE_PATH, "section_segmenter.pickle")
-        joblib.dump(model, target_path)
-        print(f"""File {target_path} is updated, size is
-            {os.path.getsize(target_path) / 1024 / 1024} MB""")
+        target_path = dump_model(model, Path(SECTIONS_MODULE_PATH) / "section_segmenter.skops")
+        print(f"File {target_path} is updated, size is {target_path.stat().st_size / 1024 / 1024} MB")
 
     @classmethod
     def _build_document_distribution(cls, text: str, characters=string.printable, norm=True):
