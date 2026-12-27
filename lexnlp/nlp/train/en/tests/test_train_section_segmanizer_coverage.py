@@ -15,7 +15,7 @@ import pandas
 import pytest
 
 import lexnlp
-from lexnlp.ml.model_io import PACKAGED_EXTRA_TRUSTED, load_model
+from lexnlp.ml.model_io import PACKAGED_EXTRA_TRUSTED, load_bundled_model
 from lexnlp.nlp.en.segments import sections
 from lexnlp.nlp.en.segments.sections import build_section_break_features
 from lexnlp.nlp.train.en import train_section_segmanizer as seg_module
@@ -140,7 +140,10 @@ class TestTrainedModelWorksAtRuntime:
         manager.dump_model_on_project_level(getattr(manager, train)())
         assert "section_segmenter.skops is updated" in capsys.readouterr().out
 
-        model = load_model(tmp_path / "section_segmenter.skops", trusted=True, extra_trusted=PACKAGED_EXTRA_TRUSTED)
+        # The same call as in ``SectionSegmenterModel``: it asks for the .pickle
+        # and has to come back with the .skops that was just saved.
+        (tmp_path / "section_segmenter.pickle").write_bytes(b"an old model")
+        model = load_bundled_model(tmp_path / "section_segmenter.pickle", extra_trusted=PACKAGED_EXTRA_TRUSTED)
         monkeypatch.setattr(sections.SectionSegmenterModel, "SECTION_SEGMENTER_MODEL", model)
         with warnings.catch_warnings():
             warnings.simplefilter("error")
