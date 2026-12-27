@@ -13,6 +13,15 @@ import numpy
 from lexnlp.extract.ml.classifier.base_token_sequence_classifier_model import BaseTokenSequenceClassifierModel
 
 
+def wrap_int8(value: int) -> int:
+    """Wrap a number into the int8 range, so 128 becomes -128.
+
+    Older numpy did this when a larger number was stored in an int8 array, and
+    the models were trained on such features. numpy 2 raises ``OverflowError``.
+    """
+    return (int(value) + 128) % 256 - 128
+
+
 class TokenSequenceClassifierModel(BaseTokenSequenceClassifierModel):
     """
     Classifier for generic text sequence objects.
@@ -148,6 +157,7 @@ class TokenSequenceClassifierModel(BaseTokenSequenceClassifierModel):
         return token_feature_list
 
     # TODO: add "hints" alongside with the text? areas with special
+    @numpy.errstate(over="ignore")  # counts wrap too, see wrap_int8
     def get_feature_data(self, text: str, feature_mask: list[int] | None = None):
         """
         Extract per-token feature vectors and token offset pairs from the input text.
@@ -189,17 +199,14 @@ class TokenSequenceClassifierModel(BaseTokenSequenceClassifierModel):
         num_tokens = len(tokens)
 
         # Setup return structure
-        # Built with a wide type and narrowed at the end: numpy 2 refuses to store
-        # a position or length above 127 in an int8 array. The cast wraps, as
-        # older numpy did, because the models were trained on wrapped values.
-        feature_data = numpy.zeros((num_tokens, len(self.feature_list)), dtype=numpy.int32)
+        feature_data = numpy.zeros((num_tokens, len(self.feature_list)), dtype=numpy.int8)
 
         for i in range(num_tokens):
             o = str(0)
             token_text = text[tokens[i][0] : tokens[i][1]]
 
-            feature_data[i, self._feature_index_map["position"]] = i
-            feature_data[i, self._feature_index_map["length"]] = tokens[i][1] - tokens[i][0]
+            feature_data[i, self._feature_index_map["position"]] = wrap_int8(i)
+            feature_data[i, self._feature_index_map["length"]] = wrap_int8(tokens[i][1] - tokens[i][0])
             feature_data[i, self._feature_index_map["mask"]] = 0
 
             feature_data[i, self._feature_index_map[o + "_is_start"]] = int(i == 0)
@@ -216,8 +223,8 @@ class TokenSequenceClassifierModel(BaseTokenSequenceClassifierModel):
                 c = text[j]
                 cl = text_lower[j]
                 if feature_mask:
-                    feature_data[i, self._feature_index_map["mask"]] = max(
-                        feature_data[i, self._feature_index_map["mask"]], feature_mask[j]
+                    feature_data[i, self._feature_index_map["mask"]] = wrap_int8(
+                        max(feature_data[i, self._feature_index_map["mask"]], feature_mask[j])
                     )
 
                 if c in self.letter_set:
@@ -278,4 +285,4 @@ class TokenSequenceClassifierModel(BaseTokenSequenceClassifierModel):
                             j, self._feature_index_map["0_" + f]
                         ]
 
-        return feature_data.astype(numpy.int8), tokens
+        return feature_data, tokens

@@ -24,7 +24,7 @@ import pickle
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import numpy
 from sklearn.linear_model import LogisticRegressionCV
@@ -209,7 +209,7 @@ def _load_legacy(path: Path) -> Any:
     )
 
 
-def _load_legacy_joblib(path: Path) -> Any:
+def _load_legacy_joblib(path: Path | IO[bytes]) -> Any:
     """Load a legacy joblib artifact with sklearn tree ABI shims when needed."""
 
     import joblib
@@ -269,6 +269,7 @@ def _leaf_counts_to_fractions(tree: Any) -> None:
     are not touched.
     """
     totals = tree.value.sum(axis=2, keepdims=True)
+    totals[totals == 0.0] = 1.0  # trained with zero sample weights: keep the zeros
     if not numpy.allclose(totals, 1.0):
         tree.value[...] = tree.value / totals
 

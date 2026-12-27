@@ -6,11 +6,11 @@ __maintainer__ = "LexPredict, LLC"
 __email__ = "support@contraxsuite.com"
 
 
-import joblib
 from gensim.models.doc2vec import Doc2Vec
 from pandas import Series
 from sklearn.ensemble import RandomForestClassifier
 
+from lexnlp.ml.model_io import _load_legacy_joblib
 from lexnlp.nlp.en.tokens import get_tokens
 
 
@@ -27,7 +27,7 @@ class ContractTypeDetector:
             d2v_model_path (str):
         """
         with open(rf_model_path, "rb") as rf_model_file:
-            self.rf_model: RandomForestClassifier = joblib.load(rf_model_file)
+            self.rf_model: RandomForestClassifier = _load_legacy_joblib(rf_model_file)
         self.d2v_model: Doc2Vec = Doc2Vec.load(d2v_model_path)
 
     @staticmethod

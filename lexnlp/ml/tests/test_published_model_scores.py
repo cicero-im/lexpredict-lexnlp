@@ -94,6 +94,15 @@ def test_several_outputs_with_different_class_counts(samples) -> None:
         numpy.testing.assert_allclose(actual, wanted)
 
 
+def test_leaves_without_weight_stay_zero(samples) -> None:
+    """Training with zero sample weights leaves all-zero counts, not NaN."""
+    X, y = samples
+    model = DecisionTreeClassifier(max_depth=3, random_state=0).fit(X, y)
+    model.tree_.value[...] = 0.0
+    _patch_legacy_sklearn_estimator(model)
+    numpy.testing.assert_array_equal(model.predict_proba(X), numpy.zeros((len(X), 3)))
+
+
 def test_current_models_and_regression_trees_are_left_alone(samples) -> None:
     X, y = samples
     models = [

@@ -335,6 +335,13 @@ class TestGetFeatureData:
         assert data.dtype == numpy.int8
         assert [_feature(model, data, row, "position") for row in (127, 128)] == [127, -128]
 
+    def test_mask_wraps_at_every_step(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """200 is stored as -56, so the 100 after it is the larger value."""
+        monkeypatch.setattr(spacy_model, "NLP_EN", lambda _: FakeDoc([FakeToken("Hi", 0)]))
+        model = _make_data_model()
+        data, _ = model.get_feature_data("Hi", feature_mask=[200, 100])
+        assert _feature(model, data, 0, "mask") == 100
+
     def test_tokens_offsets_shape_and_dtype(self, monkeypatch: pytest.MonkeyPatch) -> None:
         import numpy
 

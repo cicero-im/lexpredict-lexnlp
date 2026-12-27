@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import numpy
 
 from lexnlp.extract.ml.classifier.base_token_sequence_classifier_model import BaseTokenSequenceClassifierModel
+from lexnlp.extract.ml.classifier.token_sequence_model import wrap_int8
 
 if TYPE_CHECKING:
     from spacy.language import Language
@@ -333,6 +334,7 @@ class SpacyTokenSequenceClassifierModel(BaseTokenSequenceClassifierModel):
 
         return token_feature_list
 
+    @numpy.errstate(over="ignore")  # counts wrap too, see wrap_int8
     def get_feature_data(self, text: str, feature_mask: list[int] | None = None):
         """
         Build a per-token feature matrix and corresponding token character offsets from the input text using spaCy and the model's character and unicode mappings.
@@ -363,16 +365,13 @@ class SpacyTokenSequenceClassifierModel(BaseTokenSequenceClassifierModel):
         tokens = []
         num_tokens = len(doc)
         num_features = len(self.feature_list)
-        # Built with a wide type and narrowed at the end: numpy 2 refuses to store
-        # a position or length above 127 in an int8 array. The cast wraps, as
-        # older numpy did, because the models were trained on wrapped values.
-        feature_data = numpy.zeros((num_tokens, num_features), dtype=numpy.int32)
+        feature_data = numpy.zeros((num_tokens, num_features), dtype=numpy.int8)
 
         # iterate through tokens
         for i, token in enumerate(doc):
             o = str(0)
-            feature_data[i, self._feature_index_map["position"]] = i
-            feature_data[i, self._feature_index_map["length"]] = len(token)
+            feature_data[i, self._feature_index_map["position"]] = wrap_int8(i)
+            feature_data[i, self._feature_index_map["length"]] = wrap_int8(len(token))
             feature_data[i, self._feature_index_map["mask"]] = 0
 
             if token.pos_ in SPACY_POS_LIST:
@@ -405,8 +404,8 @@ class SpacyTokenSequenceClassifierModel(BaseTokenSequenceClassifierModel):
                 c = text[j]
                 cl = text_lower[j]
                 if feature_mask:
-                    feature_data[i, self._feature_index_map["mask"]] = max(
-                        feature_data[i, self._feature_index_map["mask"]], feature_mask[j]
+                    feature_data[i, self._feature_index_map["mask"]] = wrap_int8(
+                        max(feature_data[i, self._feature_index_map["mask"]], feature_mask[j])
                     )
 
                 if c in self.letter_set:
@@ -467,4 +466,4 @@ class SpacyTokenSequenceClassifierModel(BaseTokenSequenceClassifierModel):
                             j, self._feature_index_map["0_" + f]
                         ]
 
-        return feature_data.astype(numpy.int8), tokens
+        return feature_data, tokens
