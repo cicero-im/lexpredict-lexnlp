@@ -22,14 +22,17 @@ from collections.abc import Generator
 from typing import Any, ClassVar
 
 # Packages
-import pandas
 import regex as re
 
 from lexnlp.ml.model_io import load_bundled_model
 from lexnlp.nlp.en.segments.heading_heuristics import HeadingHeuristics
 
 # Project imports
-from lexnlp.nlp.en.segments.utils import build_document_line_distribution
+from lexnlp.nlp.en.segments.section_features import (
+    build_section_features,
+    find_lines_that_cannot_start_a_section,
+    find_lines_that_must_start_a_section,
+)
 from lexnlp.utils.decorators import safe_failure
 from lexnlp.utils.map import Map
 
@@ -42,8 +45,7 @@ MODULE_PATH = os.path.dirname(os.path.abspath(__file__))
 class SectionSegmenterModel:
     SECTION_SEGMENTER_MODEL = load_bundled_model(os.path.join(MODULE_PATH, "./section_segmenter.pickle"))
     FEATURE_NAMES: ClassVar[list[str]] = []
-    # The lines before and after each line that the model was trained on. Set these too when
-    # you replace the model with one trained on another window.
+    # The only values ``get_sections`` accepts for its two window arguments.
     WINDOW_PRE: ClassVar[int] = 3
     WINDOW_POST: ClassVar[int] = 3
 
@@ -93,6 +95,9 @@ def build_section_break_features(
 ):
     """
     Build a feature vector for a given line ID with given parameters.
+
+    ``get_sections`` no longer uses this: the bundled model reads the features of
+    :mod:`lexnlp.nlp.en.segments.section_features`.
     """
     # Feature vector
     feature_vector = {}
@@ -156,7 +161,7 @@ def get_section_feature_names(
     lines_count, line_window_pre, line_window_post, characters=string.printable, include_doc=None
 ):
     """
-    Name every feature the model was trained on.
+    Name every feature of ``build_section_break_features``.
 
     The names do not depend on ``lines_count``: in a document shorter than the window the
     lines that do not exist are filled with -1, as they are at the edges of a longer one.
@@ -209,38 +214,27 @@ def get_sections(text, window_pre=3, window_post=3, score_threshold=0.5) -> Gene
     Get sections from text.
     NLP-based detection of sections.
     :param text:
-    :param window_pre: lines before each line to read; must be the window the model was trained on
-    :param window_post: lines after each line to read; must be the window the model was trained on
-    :param score_threshold:
+    :param window_pre: kept for existing callers; only the default is accepted
+    :param window_post: kept for existing callers; only the default is accepted
+    :param score_threshold: lowest score of a line that starts a section
     :return:
     """
 
     trained_window = (SectionSegmenterModel.WINDOW_PRE, SectionSegmenterModel.WINDOW_POST)
     if (window_pre, window_post) != trained_window:
-        # Any other window gives the model the wrong columns, and a huge one uses up the memory.
         raise ValueError(
             f"The section model was trained on a window of {trained_window}, not {(window_pre, window_post)}"
         )
 
-    # Get document character distribution
-    doc_distribution = build_document_line_distribution(text)
     lines = text.splitlines()
-    test_feature_data = []
-    for line_id in range(len(lines)):
-        test_feature_data.append(
-            build_section_break_features(lines, line_id, window_pre, window_post, include_doc=doc_distribution)
-        )
-
-    # Predict page breaks
-    columns = list(get_section_feature_names(len(lines), window_pre, window_post, include_doc=doc_distribution))
-    columns.sort()
-    test_feature_df = pandas.DataFrame(test_feature_data, columns=columns).fillna(-1)
-    # Avoid pandas dtype deprecation noise in sklearn validation by passing a numpy array.
-    test_predicted_lines = SectionSegmenterModel.SECTION_SEGMENTER_MODEL.predict_proba(
-        test_feature_df.to_numpy(dtype=float)
-    )
-    predicted_df = pandas.DataFrame(test_predicted_lines, columns=["prob_false", "prob_true"])
-    section_breaks = predicted_df.loc[predicted_df["prob_true"] >= score_threshold, :].index.tolist()
+    if not lines:
+        return
+    # A plain array: the model was trained on one, without column names.
+    features = build_section_features(lines).to_numpy(dtype=float)
+    scores = SectionSegmenterModel.SECTION_SEGMENTER_MODEL.predict_proba(features)[:, 1]
+    starts = (scores >= score_threshold) & ~find_lines_that_cannot_start_a_section(lines)
+    starts |= find_lines_that_must_start_a_section(lines)
+    section_breaks = starts.nonzero()[0].tolist()
 
     if len(section_breaks) > 0:
         # Get first break

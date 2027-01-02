@@ -133,6 +133,11 @@ pieces sequentially in the original input.  Do not use these coordinates as a
 universal provenance layer for mixed line endings, repeated text, PDF layout
 or OCR.
 
+`get_sections` marks articles, sections, decimal subsections (1.1) and attached
+exhibits, schedules and annexes.  It does not mark deeper clauses (1.1.1),
+lettered clauses or the entries of a contents list.  Headings without a number
+are mostly missed.
+
 Unlike paragraph segmentation, `get_pages` and the machine-learning
 `get_sections` path can yield no result when no break is predicted.  Callers
 must decide whether that means one unsplit unit in their application.

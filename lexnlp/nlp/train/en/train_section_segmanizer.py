@@ -7,8 +7,8 @@ __email__ = "support@contraxsuite.com"
 
 
 import codecs
-import string
 from collections import OrderedDict
+from copy import copy
 from pathlib import Path
 
 import numpy
@@ -20,6 +20,7 @@ import sklearn.metrics
 import sklearn.tree
 
 from lexnlp.ml.model_io import dump_model
+from lexnlp.nlp.en.segments.section_features import build_section_features
 from lexnlp.nlp.train.train_data_manager import ensure_documents_in_folder
 
 # The lines where a section starts, counted from 0 as ``splitlines()`` gives them.
@@ -601,12 +602,7 @@ SECTION_BREAK_POSITIONS = {
 
 class SectionSegmentizerTrainManager:
     def __init__(self):
-        # Model parameters
-        self.line_window_pre = 3
-        self.line_window_post = 3
-
         # Setup feature and target data
-        self.feature_data = []
         self.target_data = []
         self.feature_df = None
 
@@ -615,33 +611,43 @@ class SectionSegmentizerTrainManager:
             SECTION_BREAK_POSITIONS, target_path, OrderedDict({"/samples/": samples_repository_path})
         )
 
-        # Iterate through files and test
+        frames = []
+        self.target_data = []
         for file_name in sorted(section_break_positions):
-            # Read and get doc distribution
             with codecs.open(file_name, "r", encoding="utf-8") as file_buffer:
-                file_text = file_buffer.read()
-                doc_distribution = self._build_document_distribution(file_text)
-
-            # Split to lines and iterate
-            file_lines = file_text.splitlines()
-            for line_id in range(len(file_lines)):
-                self.feature_data.append(
-                    self._build_section_break_features(file_lines, line_id, include_doc=doc_distribution)
-                )
-                self.target_data.append(1 if line_id in section_break_positions[file_name] else 0)
-                if self.target_data[-1] == 1:
-                    # print((file_name, line_id, target_data[-1]))
-                    # print(file_lines[line_id])
-                    pass
-                # Convert to DF
-        # Sorted, because ``get_sections`` sends its columns sorted by name and
-        # without the names: a model trained on another order reads the wrong ones.
-        self.feature_df = pandas.DataFrame(self.feature_data).fillna(-1).sort_index(axis="columns")
+                file_lines = file_buffer.read().splitlines()
+            # The function the runtime also uses, so the model gets the features it was trained on.
+            frames.append(build_section_features(file_lines))
+            starts = set(section_break_positions[file_name])
+            self.target_data.extend(int(line_id in starts) for line_id in range(len(file_lines)))
+        self.feature_df = pandas.concat(frames, ignore_index=True)
         print(f"Feature df dimensions: {self.feature_df.shape}")
 
     def _feature_matrix(self) -> numpy.ndarray:
         """The features as the plain array that the runtime also passes."""
         return self.feature_df.to_numpy(dtype=float)
+
+    def train_gradient_boosting(self):
+        """Train the kind of model that ships with the package."""
+        # Few lines start a section, so each of them weighs more: a missed start
+        # costs more than an extra one.
+        weights = numpy.where(numpy.array(self.target_data) == 1, 8, 1)
+        model_gb = sklearn.ensemble.GradientBoostingClassifier(
+            n_estimators=500,
+            learning_rate=0.03,
+            max_depth=4,
+            min_samples_leaf=10,
+            subsample=0.6,
+            max_features=0.3,
+            random_state=0,
+        )
+        model_gb.fit(self._feature_matrix(), self.target_data, sample_weight=weights)
+
+        # Assess model
+        predicted_gb = model_gb.predict(self._feature_matrix())
+        print(sklearn.metrics.classification_report(self.target_data, predicted_gb))
+        print(sklearn.metrics.f1_score(self.target_data, predicted_gb))
+        return model_gb
 
     def train_logistic_regression(self):
         # Build model
@@ -686,79 +692,15 @@ class SectionSegmentizerTrainManager:
         Save the model as the one ``get_sections`` loads.
 
         That is the ``.skops`` file. A ``.pickle`` next to it is ignored.
+
+        Train with the oldest scikit-learn that the package supports: a tree saved by a
+        later version cannot be read by an earlier one.
         """
         from lexnlp.nlp.en.segments.sections import MODULE_PATH as SECTIONS_MODULE_PATH
 
+        if getattr(model, "_loss", None) is not None:
+            # Left out because other scikit-learn versions cannot read it; loading restores it.
+            model = copy(model)
+            model._loss = None
         target_path = dump_model(model, Path(SECTIONS_MODULE_PATH) / "section_segmenter.skops")
         print(f"File {target_path} is updated, size is {target_path.stat().st_size / 1024 / 1024} MB")
-
-    @classmethod
-    def _build_document_distribution(cls, text: str, characters=string.printable, norm=True):
-        """
-        Compute per-character and line-start character distributions for the given document.
-
-        Parameters:
-            text (str): Document text to analyze.
-            characters (str): Sequence of characters to track; used to form keys `doc_char_{c}` and `doc_startchar_{c}`. Defaults to `string.printable`.
-            norm (bool): If True, normalize counts so that all `doc_char_*` values sum to 1 and all `doc_startchar_*` values sum to 1. If False, values are raw counts.
-
-        Returns:
-            dict: Mapping of feature names to counts or normalized frequencies. Feature keys include:
-                - `doc_char_{c}`: count or normalized frequency of character `c` in the entire text.
-                - `doc_startchar_{c}`: count or normalized frequency of lines that start with character `c`.
-                - `doc_startchar_other`: count or normalized frequency of lines that start with a character not in `characters`.
-        """
-        # Build character vector
-        v = {}
-        for c in characters:
-            v[f"doc_char_{c}"] = text.count(c)
-            v[f"doc_startchar_{c}"] = 0
-        v["doc_startchar_other"] = 0
-
-        # Build line start vector
-        for line in text.splitlines():
-            if len(line.strip()) > 0:
-                c = line.strip()[0]
-
-                if c in characters:
-                    v[f"doc_startchar_{c}"] += 1
-                else:
-                    v["doc_startchar_other"] += 1
-            else:
-                continue
-
-        # Norm if requested
-        if norm:
-            total_char = float(sum([b for a, b in v.items() if a.startswith("doc_char")]))
-            total_startchar = float(sum([b for a, b in v.items() if a.startswith("doc_startchar")]))
-
-            for k in v:
-                if k.startswith("doc_char"):
-                    v[k] = v[k] / total_char if total_char else 0.0
-                elif k.startswith("doc_startchar"):
-                    v[k] = v[k] / total_startchar if total_startchar else 0.0
-
-        return v
-
-    def _build_section_break_features(self, lines, line_id, characters=string.printable, include_doc=None):
-        """
-        Build the feature vector for one line, using the manager's window sizes.
-
-        This calls the function the runtime segmenter uses, because a model has
-        to be trained on the same features it is later given. The separate copy
-        that used to live here had drifted: it wrote the shortened window back
-        to the manager, so every line after the first saw a narrower context,
-        and it read the keyword checks from the last line of the window instead
-        of from ``lines[line_id]``.
-        """
-        # Imported here because the module loads the bundled model on import.
-        from lexnlp.nlp.en.segments.sections import build_section_break_features
-
-        return build_section_break_features(
-            lines,
-            line_id,
-            self.line_window_pre,
-            self.line_window_post,
-            characters=characters,
-            include_doc=include_doc,
-        )

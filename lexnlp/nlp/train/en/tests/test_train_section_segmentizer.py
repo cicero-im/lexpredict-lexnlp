@@ -21,7 +21,7 @@ class TestTrainSectionSegmentizer(TestCase):
     def train_and_dump(self):
         trainer = SectionSegmentizerTrainManager()
         trainer.build_features("contraxsuite/lexpredict-contraxsuite-samples/", "train_documents")
-        model = trainer.train_decision_tree()
+        model = trainer.train_gradient_boosting()
         trainer.dump_model_on_project_level(model)
 
     def find_closest_model(self):

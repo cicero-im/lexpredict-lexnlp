@@ -5,6 +5,8 @@ release from PyPI, with the scikit-learn generation it was built for, on lines
 from ``test_data``. scikit-learn 1.3 started to store class
 fractions in the leaves of a tree where it used to store counts, so a model
 saved before that loads without an error and returns counts as probabilities.
+
+The section model is not here: it was retrained after 2.3.0, on other features.
 """
 
 from __future__ import annotations
@@ -25,7 +27,6 @@ DATA = PACKAGE.parent / "test_data" / "model_quality"
 MODELS = {
     "page": "nlp/en/segments/page_segmenter.pickle",
     "para": "nlp/en/segments/paragraph_segmenter.pickle",
-    "section": "nlp/en/segments/section_segmenter.pickle",
     "title": "nlp/en/segments/title_locator.pickle",
     "de_date": "extract/de/date_model.pickle",
 }

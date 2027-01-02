@@ -12,13 +12,16 @@ import re
 import warnings
 from pathlib import Path
 
+import numpy
 import pandas
 import pytest
 
 import lexnlp
 from lexnlp.ml.model_io import PACKAGED_EXTRA_TRUSTED, load_bundled_model
 from lexnlp.nlp.en.segments import sections
+from lexnlp.nlp.en.segments.section_features import build_section_features
 from lexnlp.nlp.en.segments.sections import build_section_break_features
+from lexnlp.nlp.en.segments.utils import build_document_line_distribution
 from lexnlp.nlp.train.en import train_section_segmanizer as seg_module
 from lexnlp.nlp.train.en.train_section_segmanizer import SECTION_BREAK_POSITIONS, SectionSegmentizerTrainManager
 
@@ -37,9 +40,6 @@ def _tiny_frame() -> pandas.DataFrame:
 class TestInit:
     def test_defaults(self) -> None:
         manager = SectionSegmentizerTrainManager()
-        assert manager.line_window_pre == 3
-        assert manager.line_window_post == 3
-        assert manager.feature_data == []
         assert manager.target_data == []
         assert manager.feature_df is None
 
@@ -56,20 +56,12 @@ class TestBuildFeatures:
         monkeypatch.setattr(seg_module, "ensure_documents_in_folder", fake_ensure)
         manager = SectionSegmentizerTrainManager()
         manager.build_features("repo", "target")
-        assert len(manager.feature_data) == 6
         assert manager.target_data == [1, 0, 1, 0, 0, 0]
         assert manager.feature_df is not None
-        assert manager.feature_df.shape[0] == 6
-        # Lines near a document edge have a narrower window, so no single row has
-        # every column; the frame holds the union and marks the gaps with -1.
-        assert set(manager.feature_df.columns) == set().union(*manager.feature_data)
-        assert manager.feature_df.loc[0, "line_len_-1"] == -1
-        assert manager.feature_df.loc[1, "line_len_-1"] == len("Section 1")
-        assert "section" in manager.feature_data[0]
+        expected = build_section_features(doc.read_text("utf-8").splitlines())
+        pandas.testing.assert_frame_equal(manager.feature_df, expected)
 
     def test_short_document_builds_one_row_per_line(self, tmp_path, monkeypatch) -> None:
-        """This used to raise UnboundLocalError: the window loop never ran, so
-        the keyword checks read a loop variable that was never assigned."""
         doc = tmp_path / "tiny.txt"
         doc.write_text("only\nthree\nlines\n", encoding="utf-8")
         monkeypatch.setattr(
@@ -79,7 +71,7 @@ class TestBuildFeatures:
         )
         manager = SectionSegmentizerTrainManager()
         manager.build_features("repo", "target")
-        assert len(manager.feature_data) == 3
+        assert len(manager.feature_df) == 3
         assert manager.target_data == [0, 0, 0]
 
 
@@ -130,12 +122,35 @@ class TestTrainedModelWorksAtRuntime:
         manager.build_features("samples", str(tmp_path))
         return manager
 
-    def test_columns_are_in_the_order_the_runtime_sends(self, manager) -> None:
-        doc = sections.build_document_line_distribution(self.TEXT)
-        names = sections.get_section_feature_names(36, 3, 3, include_doc=doc)
-        assert list(manager.feature_df.columns) == sorted(names)
+    def test_training_rows_are_the_rows_the_runtime_sends(self, manager, monkeypatch) -> None:
+        sent = []
 
-    @pytest.mark.parametrize("train", ["train_decision_tree", "train_extra_trees_classifier"])
+        class Recorder:
+            def predict_proba(self, rows):
+                sent.append(rows)
+                return numpy.zeros((len(rows), 2))
+
+        monkeypatch.setattr(sections.SectionSegmenterModel, "SECTION_SEGMENTER_MODEL", Recorder())
+        list(sections.get_sections(self.TEXT, safe_failure=False))
+        numpy.testing.assert_array_equal(sent[0], manager.feature_df.to_numpy())
+
+    def test_gradient_boosting_scores_survive_saving(self, manager, tmp_path, monkeypatch) -> None:
+        """Its loss is left out of the file, and its trees are in an array."""
+        monkeypatch.setattr(sections, "MODULE_PATH", str(tmp_path))
+        rows = manager.feature_df.to_numpy()
+        model = manager.train_gradient_boosting()
+        manager.dump_model_on_project_level(model)
+        loaded = load_bundled_model(tmp_path / "section_segmenter.pickle", extra_trusted=PACKAGED_EXTRA_TRUSTED)
+        numpy.testing.assert_array_equal(loaded.predict_proba(rows), model.predict_proba(rows))
+
+    def test_gradient_boosting_gives_the_same_model_every_time(self, manager) -> None:
+        rows = manager.feature_df.to_numpy()
+        first, second = (manager.train_gradient_boosting().predict_proba(rows) for _ in range(2))
+        numpy.testing.assert_array_equal(first, second)
+
+    @pytest.mark.parametrize(
+        "train", ["train_gradient_boosting", "train_decision_tree", "train_extra_trees_classifier"]
+    )
     def test_saved_model_is_the_one_the_runtime_loads(self, manager, tmp_path, monkeypatch, capsys, train) -> None:
         monkeypatch.setattr(sections, "MODULE_PATH", str(tmp_path))
         manager.dump_model_on_project_level(getattr(manager, train)())
@@ -195,28 +210,24 @@ def test_labels_point_at_section_starts(folder, name, copy, pattern) -> None:
 
 class TestBuildDocumentDistribution:
     def test_raw_counts_without_norm(self) -> None:
-        manager = SectionSegmentizerTrainManager()
-        dist = manager._build_document_distribution("ab\na", norm=False)
+        dist = build_document_line_distribution("ab\na", norm=False)
         assert dist["doc_char_a"] == 2
         assert dist["doc_char_b"] == 1
         assert dist["doc_startchar_a"] == 2
         assert dist["doc_startchar_b"] == 0
 
     def test_non_printable_start_char_counts_as_other(self) -> None:
-        manager = SectionSegmentizerTrainManager()
-        dist = manager._build_document_distribution("abc\n\u2603 snowman", norm=False)
+        dist = build_document_line_distribution("abc\n\u2603 snowman", norm=False)
         assert dist["doc_startchar_other"] == 1
         assert dist["doc_startchar_a"] == 1
 
     def test_blank_lines_are_skipped(self) -> None:
-        manager = SectionSegmentizerTrainManager()
-        dist = manager._build_document_distribution("   \nabc", norm=False)
+        dist = build_document_line_distribution("   \nabc", norm=False)
         assert dist["doc_startchar_a"] == 1
         assert sum(v for k, v in dist.items() if k.startswith("doc_startchar")) == 1
 
     def test_norm_scales_to_one(self) -> None:
-        manager = SectionSegmentizerTrainManager()
-        dist = manager._build_document_distribution("ab\na", norm=True)
+        dist = build_document_line_distribution("ab\na", norm=True)
         char_total = sum(v for k, v in dist.items() if k.startswith("doc_char"))
         start_total = sum(v for k, v in dist.items() if k.startswith("doc_startchar"))
         assert char_total == pytest.approx(1.0)
@@ -224,39 +235,14 @@ class TestBuildDocumentDistribution:
 
 
 class TestBuildSectionBreakFeatures:
-    def test_window_defaults_survive_short_windows(self) -> None:
-        """The shortened window used to be written back to the manager, so one
-        line near a document edge narrowed the window of every later line."""
-        manager = SectionSegmentizerTrainManager()
-        lines = ["Section 1", "body", "tail", "more", "end"]
-        first = manager._build_section_break_features(lines, 0)
-        last = manager._build_section_break_features(lines, 4)
-        assert (manager.line_window_pre, manager.line_window_post) == (3, 3)
-        assert first["line_len_0"] == len("Section 1")
-        assert "line_len_-1" not in first
-        assert "line_len_-3" in last
-        assert "line_len_1" not in last
-
-    @pytest.mark.parametrize("line_count", [1, 2, 3, 4, 5, 6, 7, 12])
-    def test_training_features_match_runtime_features(self, line_count) -> None:
-        """A model is only usable if it is trained on the features the runtime
-        computes, for every line of a document."""
-        manager = SectionSegmentizerTrainManager()
-        lines = [f"Section {n}. ARTICLE" if n % 3 == 0 else f"plain text {n};" for n in range(line_count)]
-        for line_id in range(line_count):
-            expected = build_section_break_features(lines, line_id, 3, 3, include_doc={"doc_char_a": 0.5})
-            assert manager._build_section_break_features(lines, line_id, include_doc={"doc_char_a": 0.5}) == expected
-
     def test_keyword_flags_ignore_neighbouring_lines(self) -> None:
-        manager = SectionSegmentizerTrainManager()
-        features = manager._build_section_break_features(["Section One", "plain text", "Article Ten"], 1)
+        features = build_section_break_features(["Section One", "plain text", "Article Ten"], 1, 3, 3)
         flags = ("section", "SECTION", "Section", "article", "ARTICLE", "Article", "sw_section", "sw_article")
         assert [features[flag] for flag in flags] == [0] * len(flags)
 
     def test_keyword_flags_come_from_the_target_line(self) -> None:
-        manager = SectionSegmentizerTrainManager()
         lines = ["x", "section SECTION Section article ARTICLE Article", "y", "z", "w", "v"]
-        features = manager._build_section_break_features(lines, 1)
+        features = build_section_break_features(lines, 1, 3, 3)
         flags = ("section", "SECTION", "Section", "article", "ARTICLE", "Article", "sw_section")
         assert [features[flag] for flag in flags] == [1] * len(flags)
         assert features["sw_article"] == 0
@@ -271,25 +257,22 @@ class TestBuildSectionBreakFeatures:
         ],
     )
     def test_edge_character_flags(self, line, expected) -> None:
-        manager = SectionSegmentizerTrainManager()
-        features = manager._build_section_break_features(["x", line, "y", "z", "w", "v"], 1)
+        features = build_section_break_features(["x", line, "y", "z", "w", "v"], 1, 3, 3)
         names = ("first_char_punct", "last_char_punct", "first_char_number", "last_char_number")
         assert tuple(features[name] for name in names) == expected
 
     def test_char_counts_and_doc_distribution(self) -> None:
-        manager = SectionSegmentizerTrainManager()
         lines = ["aab", "x", "y", "z", "w"]
-        features = manager._build_section_break_features(lines, 0)
+        features = build_section_break_features(lines, 0, 3, 3)
         assert features["char_a"] == 2
         assert features["char_b"] == 1
         assert "doc_char_a" not in features
-        with_doc = manager._build_section_break_features(lines, 1, include_doc={"doc_char_a": 0.5})
+        with_doc = build_section_break_features(lines, 1, 3, 3, include_doc={"doc_char_a": 0.5})
         assert with_doc["doc_char_a"] == 0.5
 
     def test_line_statistics(self) -> None:
-        manager = SectionSegmentizerTrainManager()
         lines = ["  Hello World  ", "x", "y", "z", "w"]
-        features = manager._build_section_break_features(lines, 0)
+        features = build_section_break_features(lines, 0, 3, 3)
         assert features["line_len_0"] == len("  Hello World  ")
         assert features["line_lenstrip_0"] == len("Hello World")
         assert features["line_title_case_0"] == ("  Hello World  ".title() == "  Hello World  ")

@@ -106,7 +106,7 @@ def test_every_document_length_gives_the_columns_the_model_expects(lines, monkey
 
     monkeypatch.setattr(sections.SectionSegmenterModel, "SECTION_SEGMENTER_MODEL", Recorder())
     list(sections.get_sections("\n".join(f"{i + 1}. Term. The term is one year." for i in range(lines))))
-    assert widths == [model.tree_.n_features]
+    assert widths == [model.n_features_in_]
 
 
 @pytest.mark.parametrize("count", [1, 2, 3, 4, 5, 6, 9])
@@ -128,8 +128,7 @@ def test_a_window_the_model_was_not_trained_on_is_refused(window, monkeypatch):
     def never(*args, **kwargs):
         raise AssertionError("features were built before the window was checked")
 
-    monkeypatch.setattr(sections, "build_section_break_features", never)
-    monkeypatch.setattr(sections, "get_section_feature_names", never)
+    monkeypatch.setattr(sections, "build_section_features", never)
     with pytest.raises(ValueError, match="trained on"):
         list(sections.get_sections("1. Term.\n2. Fees.", *window, safe_failure=False))
     assert list(sections.get_sections("1. Term.\n2. Fees.", *window)) == []

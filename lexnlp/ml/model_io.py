@@ -25,8 +25,10 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 from typing import IO, Any
+from zipfile import ZIP_DEFLATED
 
 import numpy
+from sklearn.ensemble import GradientBoostingClassifier
 from sklearn.linear_model import LogisticRegressionCV
 from sklearn.tree import DecisionTreeClassifier, _tree
 from skops.io import dump as _skops_dump
@@ -163,7 +165,7 @@ def dump_model(obj: Any, path: Path) -> Path:
     if not is_skops_path(path):
         path = path.with_suffix(CANONICAL_SUFFIX)
     path.parent.mkdir(parents=True, exist_ok=True)
-    _skops_dump(obj, path)
+    _skops_dump(obj, path, compression=ZIP_DEFLATED, compresslevel=9)
     return path
 
 
@@ -295,6 +297,11 @@ def _patch_legacy_sklearn_estimator(obj: Any, _seen: set[int] | None = None) -> 
         for value in obj.values():
             _patch_legacy_sklearn_estimator(value, _seen)
         return obj
+    # Gradient boosting keeps its trees in an array of objects.
+    if isinstance(obj, numpy.ndarray):
+        for value in obj.ravel().tolist() if obj.dtype == object else ():
+            _patch_legacy_sklearn_estimator(value, _seen)
+        return obj
     if isinstance(obj, (list, tuple, set)):
         for value in obj:
             _patch_legacy_sklearn_estimator(value, _seen)
@@ -310,6 +317,10 @@ def _patch_legacy_sklearn_estimator(obj: Any, _seen: set[int] | None = None) -> 
     # the fitted coefficients.
     if isinstance(obj, LogisticRegressionCV) and getattr(obj, "l1_ratios", None) is None:
         obj.l1_ratios = (0.0,)
+    # The bundled section model is saved without its loss, a compiled object that is
+    # named differently in each sklearn version. Prediction needs it back.
+    if isinstance(obj, GradientBoostingClassifier) and getattr(obj, "_loss", ...) is None:
+        obj._loss = obj._get_loss(sample_weight=None)
     if hasattr(obj, "base_estimator") and not hasattr(obj, "estimator"):
         obj.estimator = obj.base_estimator
     # sklearn 1.10 added categorical features to trees and forests and reads
