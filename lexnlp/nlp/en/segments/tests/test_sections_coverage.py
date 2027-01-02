@@ -107,3 +107,29 @@ def test_every_document_length_gives_the_columns_the_model_expects(lines, monkey
     monkeypatch.setattr(sections.SectionSegmenterModel, "SECTION_SEGMENTER_MODEL", Recorder())
     list(sections.get_sections("\n".join(f"{i + 1}. Term. The term is one year." for i in range(lines))))
     assert widths == [model.tree_.n_features]
+
+
+@pytest.mark.parametrize("count", [1, 2, 3, 4, 5, 6, 9])
+def test_every_neighbour_inside_the_window_is_described(count):
+    """Short documents used to lose lines that exist, including the line itself."""
+    from lexnlp.nlp.en.segments.sections import build_section_break_features
+
+    lines = ["x" * (i + 1) for i in range(count)]
+    for line_id in range(count):
+        features = build_section_break_features(lines, line_id, 3, 3)
+        found = {int(k.removeprefix("line_len_")): v for k, v in features.items() if k.startswith("line_len_")}
+        assert found == {i: len(lines[line_id + i]) for i in range(-3, 4) if 0 <= line_id + i < count}
+
+
+@pytest.mark.parametrize("window", [(10**12, 3), (3, 10**12), (4, 2), (2, 3), (-1, 3)])
+def test_a_window_the_model_was_not_trained_on_is_refused(window, monkeypatch):
+    from lexnlp.nlp.en.segments import sections
+
+    def never(*args, **kwargs):
+        raise AssertionError("features were built before the window was checked")
+
+    monkeypatch.setattr(sections, "build_section_break_features", never)
+    monkeypatch.setattr(sections, "get_section_feature_names", never)
+    with pytest.raises(ValueError, match="trained on"):
+        list(sections.get_sections("1. Term.\n2. Fees.", *window, safe_failure=False))
+    assert list(sections.get_sections("1. Term.\n2. Fees.", *window)) == []

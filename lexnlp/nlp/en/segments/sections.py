@@ -42,6 +42,10 @@ MODULE_PATH = os.path.dirname(os.path.abspath(__file__))
 class SectionSegmenterModel:
     SECTION_SEGMENTER_MODEL = load_bundled_model(os.path.join(MODULE_PATH, "./section_segmenter.pickle"))
     FEATURE_NAMES: ClassVar[list[str]] = []
+    # The lines before and after each line that the model was trained on. Set these too when
+    # you replace the model with one trained on another window.
+    WINDOW_PRE: ClassVar[int] = 3
+    WINDOW_POST: ClassVar[int] = 3
 
 
 class DocumentSection:
@@ -99,7 +103,7 @@ def build_section_break_features(
 
     # Check final offset
     if (line_id + line_window_post) >= len(lines):
-        line_window_post = len(lines) - line_window_post - 1
+        line_window_post = len(lines) - line_id - 1
 
     # Iterate through window
     for i in range(-line_window_pre, line_window_post + 1):
@@ -205,11 +209,18 @@ def get_sections(text, window_pre=3, window_post=3, score_threshold=0.5) -> Gene
     Get sections from text.
     NLP-based detection of sections.
     :param text:
-    :param window_pre:
-    :param window_post:
+    :param window_pre: lines before each line to read; must be the window the model was trained on
+    :param window_post: lines after each line to read; must be the window the model was trained on
     :param score_threshold:
     :return:
     """
+
+    trained_window = (SectionSegmenterModel.WINDOW_PRE, SectionSegmenterModel.WINDOW_POST)
+    if (window_pre, window_post) != trained_window:
+        # Any other window gives the model the wrong columns, and a huge one uses up the memory.
+        raise ValueError(
+            f"The section model was trained on a window of {trained_window}, not {(window_pre, window_post)}"
+        )
 
     # Get document character distribution
     doc_distribution = build_document_line_distribution(text)
