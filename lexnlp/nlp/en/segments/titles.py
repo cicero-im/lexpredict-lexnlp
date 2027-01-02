@@ -215,8 +215,14 @@ def build_model(training_file_path):
     joblib.dump(model, "title_locator.pickle")
 
 
+# The model gives even clear titles a low score. Of 75 contracts, 63 with a title, a cutoff
+# of 0.5 finds 22% of the titles (F1 0.36) and 0.15 finds 79% (F1 0.84). The cutoff was
+# picked on those contracts; picked on one half and scored on the other, F1 is 0.79.
+TITLE_SCORE_THRESHOLD = 0.15
+
+
 @safe_failure
-def get_titles(text, window_pre=3, window_post=3, score_threshold=0.5) -> Generator:
+def get_titles(text, window_pre=3, window_post=3, score_threshold=TITLE_SCORE_THRESHOLD) -> Generator:
     """
     Get titles from text.
     :param text:

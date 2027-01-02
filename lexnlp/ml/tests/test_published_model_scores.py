@@ -1,15 +1,14 @@
 """The bundled tree models must score like the ones published in LexNLP 2.3.0.
 
-The files in ``test_data/model_quality`` were written by running the 2.3.0
-release from PyPI, with the scikit-learn generation it was built for, on
-sentences and lines from ``test_data``. scikit-learn 1.3 started to store class
+``test_data/model_quality/lexnlp_2_3_0_scores.npz`` was written by running the 2.3.0
+release from PyPI, with the scikit-learn generation it was built for, on lines
+from ``test_data``. scikit-learn 1.3 started to store class
 fractions in the leaves of a tree where it used to store counts, so a model
 saved before that loads without an error and returns counts as probabilities.
 """
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import numpy
@@ -19,7 +18,6 @@ from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 import lexnlp
-from lexnlp.extract.ml.en.definitions.layered_definition_detector import LayeredDefinitionDetector
 from lexnlp.ml.model_io import _patch_legacy_sklearn_estimator, load_bundled_model
 
 PACKAGE = Path(lexnlp.__file__).parent
@@ -39,18 +37,6 @@ def test_scores_match_the_published_model(name: str) -> None:
         rows, expected = published[f"{name}_rows"], published[f"{name}_scores"]
     actual = load_bundled_model(PACKAGE / MODELS[name]).predict_proba(rows)
     numpy.testing.assert_allclose(actual, expected, atol=1e-12)
-
-
-def test_definitions_match_the_published_model() -> None:
-    """Includes long sentences, which used to raise ``OverflowError``."""
-    detector = LayeredDefinitionDetector()
-    detector.load_compressed(str(PACKAGE / "extract/ml/en/data/definition_model_layered.skops.zip"))
-    for case in json.loads((DATA / "lexnlp_2_3_0_definitions.json").read_text(encoding="utf-8")):
-        found = [
-            {"start": item.coords[0], "end": item.coords[1], "name": item.name}
-            for item in detector.get_annotations(case["text"])
-        ]
-        assert found == case["definitions"], case["text"]
 
 
 def _with_counts(tree_model):

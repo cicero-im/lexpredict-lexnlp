@@ -48,6 +48,10 @@ class ArtifactDetector:
     ) -> numpy.ndarray | tuple[numpy.ndarray, numpy.ndarray]:
         raise NotImplementedError("process_sample() should be implemented in derived class")
 
+    def predict_classes(self, feature_data: numpy.ndarray) -> numpy.ndarray:
+        """Return the class of each token; detectors may combine the trees' votes differently."""
+        return self.model.model.predict(feature_data)
+
     def predict_text(
         self, text: str, join_settings: PhraseConstructorSettings = None, feature_mask: list[int] | None = None
     ) -> Generator[tuple[int, int]]:
@@ -62,7 +66,7 @@ class ArtifactDetector:
             Generator[tuple[int, int]]: Generator yielding (start_index, end_index) tuples for each detected phrase span in token index coordinates.
         """
         feature_data, tokens = self.model.get_feature_data(text, feature_mask)
-        predicted_class = self.model.model.predict(feature_data)
+        predicted_class = self.predict_classes(feature_data)
         join_settings = join_settings or self.join_token_settings
         yield from PhraseConstructor.join_tokens(
             tokens, predicted_class, settings=join_settings, feature_mask=feature_mask

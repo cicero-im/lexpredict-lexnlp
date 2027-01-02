@@ -110,3 +110,12 @@ class TestTrailingTitle:
         fake_model = SimpleNamespace(predict_proba=lambda _features: numpy.array([[0.9, 0.1], [0.05, 0.95]]))
         monkeypatch.setattr(titles_mod, "SECTION_SEGMENTER_MODEL", fake_model)
         assert list(get_titles(text)) == ["AGREEMENT"]
+
+
+def test_default_cutoff_finds_a_title_that_half_misses():
+    from pathlib import Path
+
+    document = Path(titles_mod.__file__).parents[4] / "test_data" / "test_get_section_spans_1.txt"
+    text = document.read_text(encoding="utf-8")
+    assert list(get_titles(text, score_threshold=0.5)) == []
+    assert list(get_titles(text)) == ["CREDIT AGREEMENT"]
