@@ -8,12 +8,18 @@ mocked; all feature math and sklearn fitting run for real.
 
 from __future__ import annotations
 
+import warnings
+from pathlib import Path
+
 import pandas
 import pytest
 
+import lexnlp
+from lexnlp.ml.model_io import PACKAGED_EXTRA_TRUSTED, load_bundled_model
+from lexnlp.nlp.en.segments import sections
 from lexnlp.nlp.en.segments.sections import build_section_break_features
 from lexnlp.nlp.train.en import train_section_segmanizer as seg_module
-from lexnlp.nlp.train.en.train_section_segmanizer import SectionSegmentizerTrainManager
+from lexnlp.nlp.train.en.train_section_segmanizer import SECTION_BREAK_POSITIONS, SectionSegmentizerTrainManager
 
 
 def _tiny_frame() -> pandas.DataFrame:
@@ -107,24 +113,52 @@ class TestTrainHelpers:
         assert list(model.predict(manager.feature_df)) == [0, 1, 0, 1]
 
 
-class TestDumpModel:
-    def test_dump_writes_project_level_pickle(self, monkeypatch, capsys) -> None:
-        calls: list[tuple] = []
+class TestTrainedModelWorksAtRuntime:
+    """A model has to survive the whole way: build, train, save, load, predict."""
 
-        def fake_dump(model, target_path) -> None:
-            calls.append((model, target_path))
+    TEXT = "\n".join(
+        line for i in range(1, 13) for line in (f"SECTION {i}", f"The tenant shall pay amount {i} each month.", "")
+    )
 
-        monkeypatch.setattr(seg_module.joblib, "dump", fake_dump)
-        monkeypatch.setattr(seg_module.os.path, "getsize", lambda path: 2 * 1024 * 1024)
-        sentinel = object()
-        SectionSegmentizerTrainManager.dump_model_on_project_level(sentinel)
-        assert len(calls) == 1
-        model, target_path = calls[0]
-        assert model is sentinel
-        assert target_path.endswith("section_segmenter.pickle")
-        out = capsys.readouterr().out
-        assert "is updated" in out
-        assert "2.0" in out
+    @pytest.fixture
+    def manager(self, tmp_path, monkeypatch) -> SectionSegmentizerTrainManager:
+        path = tmp_path / "lease.txt"
+        path.write_text(self.TEXT, encoding="utf-8")
+        monkeypatch.setattr(seg_module, "ensure_documents_in_folder", lambda *_: {str(path): list(range(0, 36, 3))})
+        manager = SectionSegmentizerTrainManager()
+        manager.build_features("samples", str(tmp_path))
+        return manager
+
+    def test_columns_are_in_the_order_the_runtime_sends(self, manager) -> None:
+        doc = sections.build_document_line_distribution(self.TEXT)
+        names = sections.get_section_feature_names(36, 3, 3, include_doc=doc)
+        assert list(manager.feature_df.columns) == sorted(names)
+
+    @pytest.mark.parametrize("train", ["train_decision_tree", "train_extra_trees_classifier"])
+    def test_saved_model_is_the_one_the_runtime_loads(self, manager, tmp_path, monkeypatch, capsys, train) -> None:
+        monkeypatch.setattr(sections, "MODULE_PATH", str(tmp_path))
+        manager.dump_model_on_project_level(getattr(manager, train)())
+        assert "section_segmenter.skops is updated" in capsys.readouterr().out
+
+        # The same call as in ``SectionSegmenterModel``: it asks for the .pickle
+        # and has to come back with the .skops that was just saved.
+        (tmp_path / "section_segmenter.pickle").write_bytes(b"an old model")
+        model = load_bundled_model(tmp_path / "section_segmenter.pickle", extra_trusted=PACKAGED_EXTRA_TRUSTED)
+        monkeypatch.setattr(sections.SectionSegmenterModel, "SECTION_SEGMENTER_MODEL", model)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            found = list(sections.get_sections(self.TEXT))
+        assert [section.splitlines()[0] for section in found] == [f"SECTION {i}" for i in range(1, 13)]
+
+
+def test_labels_are_line_numbers_of_the_document() -> None:
+    """``99118`` was a missing comma between 99 and 118."""
+    path = "/samples/agreements/software_license/1100644_2016-11-21_SOFTWARE LICENSE AGREEMENT.txt"
+    lines = (Path(lexnlp.__file__).parents[1] / "test_data" / "1100644_2016-11-21").read_text("utf-8").splitlines()
+    labels = SECTION_BREAK_POSITIONS[path]
+    assert labels == sorted(labels)
+    assert labels[-1] < len(lines)
+    assert [lines[i].strip() for i in labels if 95 < i < 122] == ["4.2", "4.3"]
 
 
 class TestBuildDocumentDistribution:
