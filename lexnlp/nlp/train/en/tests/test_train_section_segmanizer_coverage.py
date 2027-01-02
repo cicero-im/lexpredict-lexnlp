@@ -8,8 +8,10 @@ mocked; all feature math and sklearn fitting run for real.
 
 from __future__ import annotations
 
+import io
 import re
 import warnings
+import zipfile
 from pathlib import Path
 
 import numpy
@@ -142,6 +144,19 @@ class TestTrainedModelWorksAtRuntime:
         manager.dump_model_on_project_level(model)
         loaded = load_bundled_model(tmp_path / "section_segmenter.pickle", extra_trusted=PACKAGED_EXTRA_TRUSTED)
         numpy.testing.assert_array_equal(loaded.predict_proba(rows), model.predict_proba(rows))
+
+    def test_saved_gradient_boosting_leaves_out_the_random_state_of_the_training(
+        self, manager, tmp_path, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(sections, "MODULE_PATH", str(tmp_path))
+        model = manager.train_gradient_boosting()
+        manager.dump_model_on_project_level(model)
+        with zipfile.ZipFile(tmp_path / "section_segmenter.skops") as saved:
+            arrays = [numpy.load(io.BytesIO(saved.read(n))) for n in saved.namelist() if n.endswith(".npy")]
+        assert not [a for a in arrays if a.dtype == numpy.uint32 and a.size == 624]
+        # The model that was passed in is not changed.
+        assert model._loss is not None
+        assert all(tree.random_state is not None for tree in model.estimators_.flat)
 
     def test_gradient_boosting_gives_the_same_model_every_time(self, manager) -> None:
         rows = manager.feature_df.to_numpy()

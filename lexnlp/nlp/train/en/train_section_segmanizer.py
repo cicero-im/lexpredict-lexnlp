@@ -8,7 +8,7 @@ __email__ = "support@contraxsuite.com"
 
 import codecs
 from collections import OrderedDict
-from copy import copy
+from copy import copy, deepcopy
 from pathlib import Path
 
 import numpy
@@ -702,5 +702,11 @@ class SectionSegmentizerTrainManager:
             # Left out because other scikit-learn versions cannot read it; loading restores it.
             model = copy(model)
             model._loss = None
+            # Every tree keeps the random state of the training run, 2.5 KB each, and the
+            # file would hold one copy per tree. Predictions never use it.
+            model = deepcopy(model)
+            model._rng = None
+            for tree in model.estimators_.flat:
+                tree.random_state = None
         target_path = dump_model(model, Path(SECTIONS_MODULE_PATH) / "section_segmenter.skops")
         print(f"File {target_path} is updated, size is {target_path.stat().st_size / 1024 / 1024} MB")
