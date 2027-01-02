@@ -151,6 +151,12 @@ def build_section_break_features(
 def get_section_feature_names(
     lines_count, line_window_pre, line_window_post, characters=string.printable, include_doc=None
 ):
+    """
+    Name every feature the model was trained on.
+
+    The names do not depend on ``lines_count``: in a document shorter than the window the
+    lines that do not exist are filled with -1, as they are at the edges of a longer one.
+    """
     # Feature vector titles
     feature_vector = {
         "section",
@@ -166,14 +172,6 @@ def get_section_feature_names(
         "first_char_number",
         "last_char_number",
     }
-
-    # Check start offset
-    if lines_count - 1 < line_window_pre:
-        line_window_pre = lines_count - 1
-
-    # Check final offset
-    if line_window_post >= lines_count:
-        line_window_post = lines_count - line_window_post - 1
 
     # Iterate through window
     for i in range(-line_window_pre, line_window_post + 1):

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from lexnlp.nlp.en.segments.sections import (
     DocumentSection,
     find_section_titles,
@@ -87,3 +89,21 @@ class TestFindSectionTitles:
         assert second.title == "B"
         assert second.title_start == 50
         assert second.title_end == 51
+
+
+@pytest.mark.parametrize("lines", [1, 2, 3, 4, 8])
+def test_every_document_length_gives_the_columns_the_model_expects(lines, monkeypatch):
+    """Documents of one to three lines used to send fewer columns than the model reads."""
+    from lexnlp.nlp.en.segments import sections
+
+    model = sections.SectionSegmenterModel.SECTION_SEGMENTER_MODEL
+    widths = []
+
+    class Recorder:
+        def predict_proba(self, rows):
+            widths.append(rows.shape[1])
+            return model.predict_proba(rows)
+
+    monkeypatch.setattr(sections.SectionSegmenterModel, "SECTION_SEGMENTER_MODEL", Recorder())
+    list(sections.get_sections("\n".join(f"{i + 1}. Term. The term is one year." for i in range(lines))))
+    assert widths == [model.tree_.n_features]
