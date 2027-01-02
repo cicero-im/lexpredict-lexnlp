@@ -51,7 +51,7 @@ class TestTrainSectionSegmentizer(TestCase):
         copyfile(dump_model_path, target_path)
 
     def get_error(self):
-        file_count = {"1582586_2015-08-31": 23, "test_get_section_spans_1.txt": 207}
+        file_count = {"1582586_2015-08-31": 34, "test_get_section_spans_1.txt": 207}
         sum_delta = 0
         for file in file_count:
             text = self.get_text(file)

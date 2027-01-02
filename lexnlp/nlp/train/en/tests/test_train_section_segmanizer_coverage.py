@@ -8,6 +8,7 @@ mocked; all feature math and sklearn fitting run for real.
 
 from __future__ import annotations
 
+import re
 import warnings
 from pathlib import Path
 
@@ -159,6 +160,37 @@ def test_labels_are_line_numbers_of_the_document() -> None:
     assert labels == sorted(labels)
     assert labels[-1] < len(lines)
     assert [lines[i].strip() for i in labels if 95 < i < 122] == ["4.2", "4.3"]
+
+
+@pytest.mark.parametrize("path", SECTION_BREAK_POSITIONS)
+def test_labels_are_in_order_without_repeats(path) -> None:
+    labels = SECTION_BREAK_POSITIONS[path]
+    assert labels == sorted(set(labels))
+
+
+@pytest.mark.parametrize(
+    ("folder", "name", "copy", "pattern"),
+    [
+        (
+            "software_license",
+            "1100644_2016-11-21_SOFTWARE LICENSE AGREEMENT.txt",
+            "1100644_2016-11-21",
+            r"B\.\d |\d+\.(\d+)?(?!\.?\d)|Section \d|Schedule [A-C] ",
+        ),
+        (
+            "software_license",
+            "1582586_2015-08-31_SOFTWARE LICENSE AND ROYALTY AGREEMENT.txt",
+            "1582586_2015-08-31",
+            r"\d+\.(\d+)?(?!\.?\d)|SCHEDULE A|EXHIBIT [AB]",
+        ),
+        # A letter whose own top-level provisions are (a) to (j).
+        ("employment", "1031296_2004-11-04_EX-10.41 EMPLOYMENT AGREEMENT.txt", "1031296_2004-11-04", r"\([a-j]\)"),
+    ],
+)
+def test_labels_point_at_section_starts(folder, name, copy, pattern) -> None:
+    lines = (Path(lexnlp.__file__).parents[1] / "test_data" / copy).read_text("utf-8").splitlines()
+    for label in SECTION_BREAK_POSITIONS[f"/samples/agreements/{folder}/{name}"]:
+        assert re.match(pattern, lines[label].strip()), (label, lines[label])
 
 
 class TestBuildDocumentDistribution:
