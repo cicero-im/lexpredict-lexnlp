@@ -6,6 +6,8 @@ Targets the character-tokenizer feature list / feature data paths in
 
 from __future__ import annotations
 
+import warnings
+
 import numpy
 
 from lexnlp.extract.ml.classifier.token_sequence_model import TokenSequenceClassifierModel
@@ -160,6 +162,29 @@ class TestGetFeatureData:
         assert feature_data[1, pos] == 1
         assert feature_data[0, length] == 2
         assert feature_data[1, length] == 2
+
+    def test_values_above_127_wrap(self) -> None:
+        """The models were trained on int8 features that wrapped."""
+        model = _make_model()
+        feature_data, tokens = model.get_feature_data("a " * 200 + "b" * 130)
+        assert len(tokens) == 201
+        assert feature_data.dtype == numpy.int8
+        assert feature_data[127, model._feature_index_map["position"]] == 127
+        assert feature_data[128, model._feature_index_map["position"]] == -128
+        assert feature_data[200, model._feature_index_map["length"]] == -126
+
+    def test_mask_wraps_at_every_step(self) -> None:
+        """200 is stored as -56, so the 100 after it is the larger value."""
+        model = _make_model()
+        feature_data, _ = model.get_feature_data("ab", feature_mask=[200, 100])
+        assert feature_data[0, model._feature_index_map["mask"]] == 100
+
+    def test_counts_above_127_wrap_without_a_warning(self) -> None:
+        model = _make_model()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            feature_data, _ = model.get_feature_data("a" * 130)
+        assert feature_data[0, model._feature_index_map["0_char_a"]] == -126
 
     def test_start_end_flags(self) -> None:
         model = _make_model()

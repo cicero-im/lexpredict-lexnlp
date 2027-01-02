@@ -24,11 +24,11 @@ import pickle
 import threading
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import numpy
 from sklearn.linear_model import LogisticRegressionCV
-from sklearn.tree import _tree
+from sklearn.tree import DecisionTreeClassifier, _tree
 from skops.io import dump as _skops_dump
 from skops.io import get_untrusted_types
 from skops.io import load as _skops_load
@@ -209,7 +209,7 @@ def _load_legacy(path: Path) -> Any:
     )
 
 
-def _load_legacy_joblib(path: Path) -> Any:
+def _load_legacy_joblib(path: Path | IO[bytes]) -> Any:
     """Load a legacy joblib artifact with sklearn tree ABI shims when needed."""
 
     import joblib
@@ -259,6 +259,21 @@ def _upgrade_tree_nodes(nodes: Any, expected_dtype: Any) -> Any:
     return upgraded
 
 
+def _leaf_counts_to_fractions(tree: Any) -> None:
+    """Rewrite the nodes of a classification tree saved before sklearn 1.3.
+
+    Those trees hold the number of training samples per class. Since 1.3
+    sklearn expects the fraction per class and returns the stored values as
+    probabilities, so counts gave "probabilities" above 1 and made a forest
+    favour its trees with the largest leaves. Trees that already hold fractions
+    are not touched.
+    """
+    totals = tree.value.sum(axis=2, keepdims=True)
+    totals[totals == 0.0] = 1.0  # trained with zero sample weights: keep the zeros
+    if not numpy.allclose(totals, 1.0):
+        tree.value[...] = tree.value / totals
+
+
 def _patch_legacy_sklearn_estimator(obj: Any, _seen: set[int] | None = None) -> Any:
     """Populate sklearn runtime attrs that older pickles did not persist.
 
@@ -303,6 +318,8 @@ def _patch_legacy_sklearn_estimator(obj: Any, _seen: set[int] | None = None) -> 
         for name in _CATEGORICAL_TREE_ATTRIBUTES:
             if not hasattr(obj, name):
                 setattr(obj, name, None)
+    if isinstance(obj, DecisionTreeClassifier) and hasattr(obj, "tree_"):
+        _leaf_counts_to_fractions(obj.tree_)
     if hasattr(obj, "tree_") and not hasattr(obj, "monotonic_cst"):
         obj.monotonic_cst = None
     if hasattr(obj, "estimators_") and not hasattr(obj, "monotonic_cst"):

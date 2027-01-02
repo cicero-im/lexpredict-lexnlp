@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import joblib
+import numpy
 import pytest
 from gensim.models.doc2vec import Doc2Vec
 from pandas import Series
+from sklearn.datasets import make_classification
+from sklearn.ensemble import RandomForestClassifier
 
 from lexnlp.extract.en.contracts.contract_type_detector import ContractTypeDetector
 
@@ -38,6 +41,19 @@ class TestInit:
         assert detector.rf_model is rf_sentinel
         assert detector.d2v_model is d2v_sentinel
         assert seen == {"rf_name": str(rf_path), "d2v_path": str(d2v_path)}
+
+    def test_forest_from_an_older_sklearn_gives_probabilities(self, tmp_path, monkeypatch) -> None:
+        """Before sklearn 1.3 the leaves held counts; they were read as probabilities."""
+        X, y = make_classification(n_samples=200, n_features=6, n_informative=4, n_classes=3, random_state=0)
+        forest = RandomForestClassifier(n_estimators=5, max_depth=3, random_state=0).fit(X, y)
+        expected = forest.predict_proba(X)
+        for tree in forest.estimators_:
+            tree.tree_.value[...] = tree.tree_.value * tree.tree_.weighted_n_node_samples[:, None, None]
+        joblib.dump(forest, tmp_path / "rf.model")
+        monkeypatch.setattr(Doc2Vec, "load", lambda _: None)
+
+        detector = ContractTypeDetector(str(tmp_path / "rf.model"), "d2v.model")
+        numpy.testing.assert_allclose(detector.rf_model.predict_proba(X), expected)
 
 
 class TestDetectContractType:
